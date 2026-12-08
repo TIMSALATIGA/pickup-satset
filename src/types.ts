@@ -182,11 +182,19 @@ export const SALATIGA_DISTRICTS: Record<
 };
 
 export const ROLE_LABELS: Record<UserRole, string> = {
-  superadmin: 'Superadmin',
-  atasan: 'Atasan Cabang',
-  admin: 'Admin Operasional',
-  cs: 'Customer Service',
-  kurir: 'Kurir Lapangan',
+  superadmin: 'Control Tower Lead',
+  atasan: 'Branch Ops Head',
+  admin: 'Hub & Traffic Admin',
+  cs: 'Pickup Dispatcher',
+  kurir: 'Express Pickup Rider',
+};
+
+export const ROLE_DESCRIPTIONS: Record<UserRole, string> = {
+  superadmin: 'Kendali penuh seluruh modul, manajemen user & otorisasi cabang',
+  atasan: 'Pemantauan dashboard performa, achievement & rekap armada cabang',
+  admin: 'Pengawasan SLA pickup, audit foto bukti & rekap manifes harian',
+  cs: 'Penerimaan order WhatsApp pelanggan & penugasan pickup ke rider',
+  kurir: 'Armada penjemputan lapangan, siaran GPS live & unggah bukti foto',
 };
 
 export const STATUS_META: Record<

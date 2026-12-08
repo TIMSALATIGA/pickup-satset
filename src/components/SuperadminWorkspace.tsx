@@ -18,6 +18,7 @@ import {
 } from '../services/firestoreService';
 import {
   FIELD_LIMITS,
+  ROLE_DESCRIPTIONS,
   ROLE_LABELS,
   StaffAccount,
   UserProfile,
@@ -207,6 +208,9 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                   </option>
                 ))}
               </select>
+              <p className="mt-1.5 text-[11px] text-slate-500 leading-snug">
+                {ROLE_DESCRIPTIONS[role]}
+              </p>
             </div>
 
             {role === 'kurir' && (
@@ -424,6 +428,9 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                     </option>
                   ))}
                 </select>
+                <p className="mt-1.5 text-[11px] text-slate-500 leading-snug">
+                  {ROLE_DESCRIPTIONS[editing.role]}
+                </p>
               </div>
               <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
                 <input

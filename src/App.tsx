@@ -49,11 +49,11 @@ import {
 type WorkspaceView = 'cs' | 'kurir' | 'admin' | 'atasan' | 'superadmin';
 
 const WORKSPACE_NAV: { id: WorkspaceView; label: string; icon: typeof ClipboardList }[] = [
-  { id: 'cs', label: 'CS & Dispatch WA', icon: ClipboardList },
-  { id: 'kurir', label: 'Aplikasi Kurir', icon: Smartphone },
-  { id: 'admin', label: 'Monitor Admin', icon: PackageCheck },
+  { id: 'cs', label: 'Pickup Dispatcher', icon: ClipboardList },
+  { id: 'kurir', label: 'Express Pickup Rider', icon: Smartphone },
+  { id: 'admin', label: 'Hub & Traffic Admin', icon: PackageCheck },
   { id: 'atasan', label: 'Dashboard', icon: BarChart3 },
-  { id: 'superadmin', label: 'Akun Superadmin', icon: Users },
+  { id: 'superadmin', label: 'Control Tower Lead', icon: Users },
 ];
 
 export default function App() {
@@ -318,16 +318,16 @@ export default function App() {
             <div className="space-y-2 text-xs text-slate-600 leading-relaxed">
               <p>
                 Masuk menggunakan akun Google yang telah didaftarkan oleh{' '}
-                <strong className="text-slate-900">Superadmin JNE Salatiga</strong>.
+                <strong className="text-slate-900">Control Tower Lead JNE Salatiga</strong>.
               </p>
               <div className="flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-slate-500 pt-1">
-                <span>CS Dispatch</span>
+                <span>Pickup Dispatcher</span>
                 <span aria-hidden="true">·</span>
-                <span>Kurir Android PWA</span>
+                <span>Express Pickup Rider</span>
                 <span aria-hidden="true">·</span>
-                <span>Admin Monitor</span>
+                <span>Hub & Traffic Admin</span>
                 <span aria-hidden="true">·</span>
-                <span>Dashboard</span>
+                <span>Branch Ops Head</span>
               </div>
             </div>
 
@@ -368,8 +368,8 @@ export default function App() {
           <p className="text-sm text-slate-600 leading-relaxed">
             Email <strong className="text-slate-900">{blockedEmail}</strong>{' '}
             {authStatus === 'inactive'
-              ? 'sedang dinonaktifkan oleh Superadmin JNE Salatiga.'
-              : 'belum didaftarkan di daftar tim internal JNE Salatiga. Hubungi Superadmin untuk mendaftarkan email dan peran Anda.'}
+              ? 'sedang dinonaktifkan oleh Control Tower Lead JNE Salatiga.'
+              : 'belum didaftarkan di daftar tim internal JNE Salatiga. Hubungi Control Tower Lead untuk mendaftarkan email dan peran Anda.'}
           </p>
           <button
             type="button"
