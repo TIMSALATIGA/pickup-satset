@@ -1,4 +1,4 @@
-export type UserRole = 'superadmin' | 'atasan' | 'admin' | 'cs' | 'kurir';
+export type UserRole = 'superadmin' | 'atasan' | 'admin' | 'cs' | 'kurir' | 'driver';
 
 export type SalatigaDistrict = 'Sidorejo' | 'Sidomukti' | 'Argomulyo' | 'Tingkir';
 
@@ -137,12 +137,35 @@ export const FIELD_LIMITS = {
 
 export const FIELD_PATTERNS = {
   email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+  username: /^[a-z0-9._-]{3,32}$/,
   phone: /^[0-9+\-\s]{8,24}$/,
   ticketCode: /^SLG-[0-9]{8}-[0-9]{3,4}$/,
   dateKey: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
 } as const;
 
 export const BOOTSTRAPPED_SUPERADMIN_EMAIL = 'jnesala3@gmail.com';
+export const DISPATCHER_EMAIL_DOMAIN = '@dispatcher.jnesalatiga.local';
+
+export function isFieldAgentRole(role: UserRole): boolean {
+  return role === 'kurir' || role === 'driver';
+}
+
+export function usernameToDispatcherEmail(username: string): string {
+  const clean = username.trim().toLowerCase().replace(/^@+/, '');
+  if (clean.includes('@')) return clean;
+  return `${clean}${DISPATCHER_EMAIL_DOMAIN}`;
+}
+
+export function isDispatcherLocalEmail(email: string): boolean {
+  return email.toLowerCase().endsWith(DISPATCHER_EMAIL_DOMAIN);
+}
+
+export function formatAccountIdentifier(email: string): string {
+  if (isDispatcherLocalEmail(email)) {
+    return `Username: ${email.slice(0, -DISPATCHER_EMAIL_DOMAIN.length)}`;
+  }
+  return email;
+}
 
 export const SALATIGA_HUB = {
   name: 'Kantor Cabang Salatiga',
@@ -187,14 +210,16 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   admin: 'Hub & Traffic Admin',
   cs: 'Pickup Dispatcher',
   kurir: 'Express Pickup Rider',
+  driver: 'Express Pickup Driver',
 };
 
 export const ROLE_DESCRIPTIONS: Record<UserRole, string> = {
   superadmin: 'Kendali penuh seluruh modul, manajemen user & otorisasi cabang',
-  atasan: 'Pemantauan dashboard performa, achievement & rekap armada cabang',
+  atasan: 'Dashboard, live tracking, tarik laporan, buat & edit order pickup',
   admin: 'Pengawasan SLA pickup, audit foto bukti & rekap manifes harian',
-  cs: 'Penerimaan order WhatsApp pelanggan & penugasan pickup ke rider',
-  kurir: 'Armada penjemputan lapangan, siaran GPS live & unggah bukti foto',
+  cs: 'Penerimaan order WhatsApp & dispatch (bisa login username & password)',
+  kurir: 'Armada motor/lapangan, tombol Start/Finish & unggah bukti foto',
+  driver: 'Armada mobil/van, tombol Start/Finish & unggah bukti foto',
 };
 
 export const STATUS_META: Record<

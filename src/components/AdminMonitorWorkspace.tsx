@@ -3,6 +3,7 @@ import {
   ArrowRightLeft,
   Camera,
   Download,
+  Edit3,
   FileText,
   Printer,
   Search,
@@ -11,10 +12,12 @@ import { getTodayDateKey } from '../services/firestoreService';
 import {
   CourierLocation,
   PickupRequest,
+  ROLE_LABELS,
   SALATIGA_DISTRICTS,
   STATUS_META,
   SalatigaDistrict,
   StaffAccount,
+  isFieldAgentRole,
 } from '../types';
 import { ProofImage } from './ProofImage';
 
@@ -24,6 +27,7 @@ interface AdminMonitorWorkspaceProps {
   courierLocations: CourierLocation[];
   onSelectPickup: (pickup: PickupRequest) => void;
   onRequestReassign: (pickup: PickupRequest) => void;
+  onRequestEdit: (pickup: PickupRequest) => void;
 }
 
 export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
@@ -32,6 +36,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
   courierLocations,
   onSelectPickup,
   onRequestReassign,
+  onRequestEdit,
 }) => {
   const [viewMode, setViewMode] = useState<'performance' | 'history' | 'proofs'>('performance');
   const [dateFilter, setDateFilter] = useState<string>(getTodayDateKey());
@@ -57,7 +62,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
   }, [pickups, showAllDates, dateFilter, districtFilter, courierFilter, search]);
 
   const courierMetrics = useMemo(() => {
-    const activeCourierList = couriers.filter((c) => c.role === 'kurir');
+    const activeCourierList = couriers.filter((c) => isFieldAgentRole(c.role));
     return activeCourierList.map((c) => {
       const cId = c.linkedUid || c.id;
       const tasks = filteredPickups.filter(
@@ -227,12 +232,12 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
             onChange={(e) => setCourierFilter(e.target.value)}
             className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
           >
-            <option value="all">Semua Kurir</option>
+            <option value="all">Semua Rider / Driver</option>
             {couriers
-              .filter((c) => c.role === 'kurir')
+              .filter((c) => isFieldAgentRole(c.role))
               .map((c) => (
                 <option key={c.id} value={c.linkedUid || c.id}>
-                  {c.displayName}
+                  {c.displayName} ({ROLE_LABELS[c.role]})
                 </option>
               ))}
           </select>
@@ -407,6 +412,14 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
                         </td>
                         <td className="py-3 px-4 text-right print:hidden">
                           <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onRequestEdit(p)}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              Edit
+                            </button>
                             {canReassign && (
                               <button
                                 type="button"

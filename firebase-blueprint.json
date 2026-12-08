@@ -24,7 +24,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["superadmin", "atasan", "admin", "cs", "kurir"]
+          "enum": ["superadmin", "atasan", "admin", "cs", "kurir", "driver"]
         },
         "vehicleInfo": {
           "type": "string",
@@ -93,7 +93,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["superadmin", "atasan", "admin", "cs", "kurir"]
+          "enum": ["superadmin", "atasan", "admin", "cs", "kurir", "driver"]
         },
         "vehicleInfo": {
           "type": "string",
@@ -291,7 +291,7 @@
         },
         "actorRole": {
           "type": "string",
-          "enum": ["superadmin", "atasan", "admin", "cs", "kurir"]
+          "enum": ["superadmin", "atasan", "admin", "cs", "kurir", "driver"]
         },
         "fromCourierName": {
           "type": "string",

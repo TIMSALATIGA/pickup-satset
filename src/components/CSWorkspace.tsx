@@ -5,6 +5,7 @@ import {
   Check,
   ClipboardPaste,
   Copy,
+  Edit3,
   MapPin,
   MessageSquarePlus,
   Search,
@@ -16,11 +17,13 @@ import {
   FIELD_LIMITS,
   PickupRequest,
   PickupStatus,
+  ROLE_LABELS,
   SALATIGA_DISTRICTS,
   STATUS_META,
   SalatigaDistrict,
   StaffAccount,
   UserProfile,
+  isFieldAgentRole,
 } from '../types';
 import {
   SAMPLE_WHATSAPP_TEMPLATE,
@@ -37,6 +40,7 @@ interface CSWorkspaceProps {
   activeTaskCountByCourier: Record<string, number>;
   onSelectPickup: (pickup: PickupRequest) => void;
   onRequestReassign: (pickup: PickupRequest) => void;
+  onRequestEdit: (pickup: PickupRequest) => void;
 }
 
 export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
@@ -47,9 +51,10 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
   activeTaskCountByCourier,
   onSelectPickup,
   onRequestReassign,
+  onRequestEdit,
 }) => {
   const activeCouriers = useMemo(
-    () => couriers.filter((c) => c.role === 'kurir' && c.isActive),
+    () => couriers.filter((c) => isFieldAgentRole(c.role) && c.isActive),
     [couriers]
   );
 
@@ -127,7 +132,9 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
     const chosenCourier = activeCouriers.find((c) => (c.linkedUid || c.id) === chosenId);
 
     if (!chosenCourier) {
-      setFormError('Belum ada kurir aktif terdaftar. Minta Superadmin menambahkan akun kurir.');
+      setFormError(
+        'Belum ada Express Pickup Rider atau Driver aktif. Minta Control Tower Lead menambahkan akun armada.'
+      );
       return;
     }
 
@@ -401,13 +408,14 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                 onChange={(e) => setSelectedCourierId(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
               >
-                <option value="">-- Pilih Kurir Bertugas --</option>
+                <option value="">-- Pilih Rider / Driver Bertugas --</option>
                 {activeCouriers.map((c) => {
                   const cId = c.linkedUid || c.id;
                   const count = activeTaskCountByCourier[cId] || 0;
                   return (
                     <option key={c.id} value={cId}>
-                      {c.displayName}{c.vehicleInfo ? ` · ${c.vehicleInfo}` : ''} ({count} aktif)
+                      {c.displayName} · {ROLE_LABELS[c.role]}
+                      {c.vehicleInfo ? ` (${c.vehicleInfo})` : ''} · {count} aktif
                     </option>
                   );
                 })}
@@ -573,6 +581,16 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                         {canReassign && (
                           <button
                             type="button"
+                            onClick={() => onRequestEdit(p)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            Edit
+                          </button>
+                        )}
+                        {canReassign && (
+                          <button
+                            type="button"
                             onClick={() => onRequestReassign(p)}
                             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                               p.status === 'reassigned_needed'
@@ -581,7 +599,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                             }`}
                           >
                             <ArrowRightLeft className="w-3.5 h-3.5" />
-                            Alihkan Kurir
+                            Alihkan
                           </button>
                         )}
                         <button

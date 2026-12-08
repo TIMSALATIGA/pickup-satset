@@ -5,11 +5,14 @@ import {
   CheckCircle2,
   ClipboardList,
   ExternalLink,
+  Flag,
   History,
   LocateFixed,
+  Lock,
   MapPin,
   Navigation,
   Phone,
+  Play,
   Smartphone,
   Truck,
   X,
@@ -23,6 +26,7 @@ import {
   FAILURE_REASONS,
   PickupRequest,
   ROLE_LABELS,
+  SALATIGA_HUB,
   STATUS_META,
   UserProfile,
 } from '../types';
@@ -51,7 +55,12 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
   onSelectPickup,
 }) => {
   const [activeTab, setActiveTab] = useState<MobileTab>('tasks');
-  const [gpsSharing, setGpsSharing] = useState(false);
+  const existingLocation = useMemo(
+    () => courierLocations.find((l) => l.courierId === currentUser.uid),
+    [courierLocations, currentUser.uid]
+  );
+  const [hasStarted, setHasStarted] = useState<boolean>(() => Boolean(existingLocation?.isSharing));
+  const [shiftFeedback, setShiftFeedback] = useState('');
   const [gpsError, setGpsError] = useState('');
   const [lastCoords, setLastCoords] = useState<{ lat: number; lng: number; accuracy?: number } | null>(
     null
@@ -70,7 +79,6 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
 
   const myTasks = useMemo(() => {
     if (currentUser.role === 'superadmin') {
-      // Allow superadmin previewing mobile courier mode to see all active tasks
       return pickups;
     }
     return pickups.filter(
@@ -104,7 +112,13 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
   );
 
   useEffect(() => {
-    if (!gpsSharing) {
+    if (existingLocation?.isSharing && !hasStarted) {
+      setHasStarted(true);
+    }
+  }, [existingLocation?.isSharing, hasStarted]);
+
+  useEffect(() => {
+    if (!hasStarted) {
       if (watchIdRef.current !== null && 'geolocation' in navigator) {
         navigator.geolocation.clearWatch(watchIdRef.current);
         watchIdRef.current = null;
@@ -113,8 +127,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
     }
 
     if (!('geolocation' in navigator)) {
-      setGpsError('Perangkat ini tidak mendukung GPS browser.');
-      setGpsSharing(false);
+      setGpsError('Perangkat tidak mendukung GPS browser; status Start tetap aktif.');
       return;
     }
 
@@ -143,7 +156,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
         }
       },
       (err) => {
-        setGpsError(`GPS error: ${err.message}. Pastikan izin lokasi aktif.`);
+        setGpsError(`GPS belum aktif (${err.message}). Pastikan izin lokasi diaktifkan.`);
       },
       { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
     );
@@ -154,24 +167,41 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
         watchIdRef.current = null;
       }
     };
-  }, [gpsSharing, currentUser, activeTasks]);
+  }, [hasStarted, currentUser, activeTasks]);
 
-  const handleToggleGps = async () => {
-    if (gpsSharing) {
-      setGpsSharing(false);
-      if (lastCoords) {
-        await upsertCourierLocation({
-          courierId: currentUser.uid,
-          courierName: currentUser.displayName,
-          lat: lastCoords.lat,
-          lng: lastCoords.lng,
-          isSharing: false,
-        }).catch(() => undefined);
-      }
-    } else {
-      lastPushAtRef.current = 0;
-      setGpsSharing(true);
-    }
+  const handleStartShift = async () => {
+    setShiftFeedback('');
+    setGpsError('');
+    lastPushAtRef.current = 0;
+    setHasStarted(true);
+
+    // Push immediate active status to live tracking using current coords or Hub fallback until GPS locks
+    const initLat = lastCoords?.lat ?? existingLocation?.lat ?? SALATIGA_HUB.lat;
+    const initLng = lastCoords?.lng ?? existingLocation?.lng ?? SALATIGA_HUB.lng;
+    await upsertCourierLocation({
+      courierId: currentUser.uid,
+      courierName: currentUser.displayName,
+      lat: initLat,
+      lng: initLng,
+      accuracy: lastCoords?.accuracy,
+      isSharing: true,
+      activePickupId: activeTasks[0]?.id,
+    }).catch(() => undefined);
+  };
+
+  const handleFinishShift = async () => {
+    if (activeTasks.length > 0) return;
+    setHasStarted(false);
+    setShiftFeedback('Tugas selesai. Status shift ditutup (Finish) dan pelacakan GPS dimatikan.');
+    const finalLat = lastCoords?.lat ?? existingLocation?.lat ?? SALATIGA_HUB.lat;
+    const finalLng = lastCoords?.lng ?? existingLocation?.lng ?? SALATIGA_HUB.lng;
+    await upsertCourierLocation({
+      courierId: currentUser.uid,
+      courierName: currentUser.displayName,
+      lat: finalLat,
+      lng: finalLng,
+      isSharing: false,
+    }).catch(() => undefined);
   };
 
   const openProofSheet = (mode: ProofSheetMode) => {
@@ -250,42 +280,81 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
 
   return (
     <div className="max-w-5xl mx-auto pb-24 lg:pb-8 space-y-5">
-      {/* Live GPS Broadcast Strip */}
+      {/* Duty Gate Strip: Start & Finish + Live GPS */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div
             className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-              gpsSharing ? 'bg-[#E31E24] text-white' : 'bg-slate-100 text-slate-600'
+              hasStarted ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'
             }`}
           >
             <LocateFixed className="w-5 h-5" />
           </div>
           <div>
             <div className="text-sm font-bold text-slate-900">
-              {gpsSharing ? 'Siaran Lokasi GPS Live Aktif' : 'Lokasi GPS Live Nonaktif'}
+              {hasStarted ? 'Sedang Bertugas · GPS Live Aktif' : 'Belum Mulai Bertugas'}
             </div>
             <div className="text-xs text-slate-500 font-mono tabular-nums">
-              {lastCoords
-                ? `${lastCoords.lat.toFixed(5)}, ${lastCoords.lng.toFixed(5)} (±${Math.round(
-                    lastCoords.accuracy || 0
-                  )}m)`
-                : 'Siap menerima tugas pickup'}
+              {hasStarted
+                ? lastCoords
+                  ? `${lastCoords.lat.toFixed(5)}, ${lastCoords.lng.toFixed(5)} (±${Math.round(
+                      lastCoords.accuracy || 0
+                    )}m)`
+                  : activeTasks.length > 0
+                    ? `${activeTasks.length} tugas aktif — selesaikan semua untuk Finish`
+                    : 'Semua tugas selesai — klik Finish untuk menutup shift'
+                : 'Klik tombol Start untuk mulai mengerjakan tugas & siarkan GPS live'}
             </div>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleToggleGps}
-          className={`min-h-[44px] rounded-xl px-4 py-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
-            gpsSharing
-              ? 'bg-slate-900 text-white hover:bg-slate-800'
-              : 'bg-[#0B2265] text-white hover:bg-[#071747]'
-          }`}
-        >
-          {gpsSharing ? 'Hentikan Siaran GPS' : 'Mulai Bagikan Lokasi Live'}
-        </button>
+        {!hasStarted ? (
+          <button
+            type="button"
+            onClick={handleStartShift}
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#0B2265] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#071747] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Play className="w-4 h-4" />
+            Start
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={activeTasks.length > 0}
+            onClick={handleFinishShift}
+            title={
+              activeTasks.length > 0
+                ? 'Tombol Finish hanya aktif setelah semua tugas aktif selesai dikerjakan'
+                : 'Selesaikan shift dan hentikan siaran GPS'
+            }
+            className={`min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+              activeTasks.length === 0
+                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+            }`}
+          >
+            <Flag className="w-4 h-4" />
+            {activeTasks.length > 0 ? `Finish (${activeTasks.length} tersisa)` : 'Finish'}
+          </button>
+        )}
       </div>
+
+      {!hasStarted && activeTasks.length > 0 && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 flex items-center gap-2.5 text-xs font-medium text-amber-900">
+          <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+          <span>
+            Anda memiliki <strong className="tabular-nums">{activeTasks.length} tugas pickup</strong>
+            . Tekan tombol <strong>Start</strong> di atas terlebih dahulu agar tugas dapat
+            dikerjakan.
+          </span>
+        </div>
+      )}
+
+      {shiftFeedback && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">
+          {shiftFeedback}
+        </div>
+      )}
 
       {gpsError && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
@@ -389,14 +458,21 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                     </div>
                   </div>
 
-                  {/* Thumb-zone Action Stack */}
+                  {/* Thumb-zone Action Stack (Locked until Start is clicked) */}
                   <div className="space-y-2 pt-2 border-t border-slate-100">
+                    {!hasStarted && (
+                      <div className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        Tekan tombol Start di atas untuk mengerjakan tugas ini
+                      </div>
+                    )}
+
                     {p.status === 'assigned' && (
                       <button
                         type="button"
-                        disabled={submitting}
+                        disabled={!hasStarted || submitting}
                         onClick={() => handleQuickStep(p, 'on_the_way')}
-                        className="w-full min-h-[48px] rounded-xl bg-[#0B2265] text-sm font-bold text-white hover:bg-[#071747] transition-colors"
+                        className="w-full min-h-[48px] rounded-xl bg-[#0B2265] text-sm font-bold text-white hover:bg-[#071747] disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
                       >
                         Berangkat Menuju Lokasi
                       </button>
@@ -405,9 +481,9 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                     {p.status === 'on_the_way' && (
                       <button
                         type="button"
-                        disabled={submitting}
+                        disabled={!hasStarted || submitting}
                         onClick={() => handleQuickStep(p, 'arrived')}
-                        className="w-full min-h-[48px] rounded-xl bg-[#0B2265] text-sm font-bold text-white hover:bg-[#071747] transition-colors"
+                        className="w-full min-h-[48px] rounded-xl bg-[#0B2265] text-sm font-bold text-white hover:bg-[#071747] disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
                       >
                         Tandai Tiba di Lokasi
                       </button>
@@ -416,16 +492,18 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
+                        disabled={!hasStarted || submitting}
                         onClick={() => openProofSheet({ kind: 'picked_up', pickup: p })}
-                        className="min-h-[46px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700"
+                        className="min-h-[46px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <Camera className="w-4 h-4" />
                         Selesai (Foto)
                       </button>
                       <button
                         type="button"
+                        disabled={!hasStarted || submitting}
                         onClick={() => openProofSheet({ kind: 'failed', pickup: p })}
-                        className="min-h-[46px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#E31E24] px-3 text-xs font-bold text-white hover:bg-[#C8191E]"
+                        className="min-h-[46px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#E31E24] px-3 text-xs font-bold text-white hover:bg-[#C8191E] disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <AlertCircle className="w-4 h-4" />
                         Gagal (Foto)
@@ -434,8 +512,9 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
 
                     <button
                       type="button"
+                      disabled={!hasStarted || submitting}
                       onClick={() => openProofSheet({ kind: 'mismatch', pickup: p })}
-                      className="w-full min-h-[44px] rounded-xl border border-orange-200 bg-orange-50 text-xs font-semibold text-orange-900 hover:bg-orange-100"
+                      className="w-full min-h-[44px] rounded-xl border border-orange-200 bg-orange-50 text-xs font-semibold text-orange-900 hover:bg-orange-100 disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       Bukan Area Saya (Minta Alih Kurir ke CS)
                     </button>

@@ -1,5 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
 import {
   collection,
   limit,
@@ -11,6 +16,8 @@ import {
 import {
   BarChart3,
   ClipboardList,
+  Eye,
+  EyeOff,
   LogOut,
   PackageCheck,
   Shield,
@@ -22,6 +29,7 @@ import { AdminMonitorWorkspace } from './components/AdminMonitorWorkspace';
 import { AtasanDashboard } from './components/AtasanDashboard';
 import { CSWorkspace } from './components/CSWorkspace';
 import { CourierMobilePWA } from './components/CourierMobilePWA';
+import { EditPickupModal } from './components/EditPickupModal';
 import { NotificationCenter } from './components/NotificationCenter';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -44,13 +52,16 @@ import {
   StaffAccount,
   UserProfile,
   UserRole,
+  formatAccountIdentifier,
+  isFieldAgentRole,
+  usernameToDispatcherEmail,
 } from './types';
 
 type WorkspaceView = 'cs' | 'kurir' | 'admin' | 'atasan' | 'superadmin';
 
 const WORKSPACE_NAV: { id: WorkspaceView; label: string; icon: typeof ClipboardList }[] = [
   { id: 'cs', label: 'Pickup Dispatcher', icon: ClipboardList },
-  { id: 'kurir', label: 'Express Pickup Rider', icon: Smartphone },
+  { id: 'kurir', label: 'Rider & Driver PWA', icon: Smartphone },
   { id: 'admin', label: 'Hub & Traffic Admin', icon: PackageCheck },
   { id: 'atasan', label: 'Dashboard', icon: BarChart3 },
   { id: 'superadmin', label: 'Control Tower Lead', icon: Users },
@@ -65,6 +76,12 @@ export default function App() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loginError, setLoginError] = useState('');
 
+  const [loginTab, setLoginTab] = useState<'google' | 'dispatcher'>('google');
+  const [dispatcherUsername, setDispatcherUsername] = useState('');
+  const [dispatcherPassword, setDispatcherPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [signingInPassword, setSigningInPassword] = useState(false);
+
   const [activeView, setActiveView] = useState<WorkspaceView>('cs');
 
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
@@ -74,6 +91,7 @@ export default function App() {
 
   const [selectedPickup, setSelectedPickup] = useState<PickupRequest | null>(null);
   const [reassignTarget, setReassignTarget] = useState<PickupRequest | null>(null);
+  const [editTarget, setEditTarget] = useState<PickupRequest | null>(null);
   const [toastMessage, setToastMessage] = useState('');
 
   useEffect(() => {
@@ -90,7 +108,9 @@ export default function App() {
         const res = await resolveOrCreateUserProfile(fbUser);
         if (res.status === 'ready') {
           setProfile(res.profile);
-          setActiveView(res.profile.role);
+          setActiveView(
+            isFieldAgentRole(res.profile.role) ? 'kurir' : (res.profile.role as WorkspaceView)
+          );
           setAuthStatus('ready');
         } else if (res.status === 'uninvited') {
           setBlockedEmail(res.email);
@@ -117,10 +137,11 @@ export default function App() {
 
     const uid = profile.uid;
     const role = profile.role;
+    const isFieldAgent = isFieldAgentRole(role);
     const unsubs: (() => void)[] = [];
 
     // 1. Pickups listener
-    if (role === 'kurir') {
+    if (isFieldAgent) {
       const courierKeys = profile.inviteId ? [uid, profile.inviteId] : [uid];
       const qPickups = query(
         collection(db, 'pickups'),
@@ -159,7 +180,7 @@ export default function App() {
     }
 
     // 2. Staff Accounts (for CS, Admin, Atasan, Superadmin)
-    if (role !== 'kurir') {
+    if (!isFieldAgent) {
       const qStaff = query(collection(db, 'staff_accounts'), limit(100));
       unsubs.push(
         onSnapshot(
@@ -176,7 +197,7 @@ export default function App() {
     }
 
     // 3. Courier Live Locations
-    if (role === 'kurir') {
+    if (isFieldAgent) {
       const qLoc = query(
         collection(db, 'courier_locations'),
         where('courierId', '==', uid),
@@ -205,14 +226,11 @@ export default function App() {
     }
 
     // 4. Real-time Notifications
-    const targetIds =
-      role === 'kurir'
-        ? profile.inviteId
-          ? [uid, profile.inviteId]
-          : [uid]
-        : role === 'cs' || role === 'admin' || role === 'superadmin'
-          ? [uid, 'role:cs_admin']
-          : [uid];
+    const targetIds = isFieldAgent
+      ? profile.inviteId
+        ? [uid, profile.inviteId]
+        : [uid]
+      : [uid, 'role:cs_admin'];
 
     const qNotif = query(
       collection(db, 'notifications'),
@@ -259,9 +277,19 @@ export default function App() {
     const role: UserRole = profile.role;
     if (role === 'superadmin') return WORKSPACE_NAV;
     if (role === 'admin') return WORKSPACE_NAV.filter((v) => v.id === 'admin' || v.id === 'cs');
-    if (role === 'atasan') return WORKSPACE_NAV.filter((v) => v.id === 'atasan');
+    if (role === 'atasan') return WORKSPACE_NAV.filter((v) => v.id === 'atasan' || v.id === 'cs');
     if (role === 'cs') return WORKSPACE_NAV.filter((v) => v.id === 'cs');
     return WORKSPACE_NAV.filter((v) => v.id === 'kurir');
+  }, [profile]);
+
+  const canManagePickups = useMemo(() => {
+    if (!profile) return false;
+    return (
+      profile.role === 'cs' ||
+      profile.role === 'atasan' ||
+      profile.role === 'admin' ||
+      profile.role === 'superadmin'
+    );
   }, [profile]);
 
   const handleGoogleLogin = async () => {
@@ -270,6 +298,44 @@ export default function App() {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : 'Login Google dibatalkan.');
+    }
+  };
+
+  const handleDispatcherLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError('');
+    const cleanUser = dispatcherUsername.trim().toLowerCase().replace(/^@+/, '');
+    if (!cleanUser) {
+      setLoginError('Masukkan username Pickup Dispatcher.');
+      return;
+    }
+    if (!dispatcherPassword) {
+      setLoginError('Masukkan password login.');
+      return;
+    }
+
+    setSigningInPassword(true);
+    try {
+      await signInWithEmailAndPassword(
+        auth,
+        usernameToDispatcherEmail(cleanUser),
+        dispatcherPassword
+      );
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (
+        code === 'auth/invalid-credential' ||
+        code === 'auth/wrong-password' ||
+        code === 'auth/user-not-found'
+      ) {
+        setLoginError('Username atau password Pickup Dispatcher tidak sesuai.');
+      } else if (code === 'auth/too-many-requests') {
+        setLoginError('Terlalu banyak percobaan login. Tunggu beberapa menit lalu coba lagi.');
+      } else {
+        setLoginError(err instanceof Error ? err.message : 'Gagal masuk dengan username.');
+      }
+    } finally {
+      setSigningInPassword(false);
     }
   };
 
@@ -310,40 +376,137 @@ export default function App() {
             </div>
             <p className="mt-1.5 text-xs text-blue-100 leading-relaxed">
               Portal operasional internal tim JNE Express Cabang Salatiga untuk monitoring pickup
-              request, pelacakan GPS kurir, dan validasi bukti penjemputan.
+              request, pelacakan GPS armada, dan validasi bukti penjemputan.
             </p>
           </div>
 
           <div className="p-7 space-y-5">
-            <div className="space-y-2 text-xs text-slate-600 leading-relaxed">
-              <p>
-                Masuk menggunakan akun Google yang telah didaftarkan oleh{' '}
-                <strong className="text-slate-900">Control Tower Lead JNE Salatiga</strong>.
-              </p>
-              <div className="flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-slate-500 pt-1">
-                <span>Pickup Dispatcher</span>
-                <span aria-hidden="true">·</span>
-                <span>Express Pickup Rider</span>
-                <span aria-hidden="true">·</span>
-                <span>Hub & Traffic Admin</span>
-                <span aria-hidden="true">·</span>
-                <span>Branch Ops Head</span>
-              </div>
+            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginTab('google');
+                  setLoginError('');
+                }}
+                className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors ${
+                  loginTab === 'google'
+                    ? 'bg-white text-[#0B2265] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Akun Google
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginTab('dispatcher');
+                  setLoginError('');
+                }}
+                className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors ${
+                  loginTab === 'dispatcher'
+                    ? 'bg-white text-[#0B2265] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Login Dispatcher
+              </button>
             </div>
 
-            {loginError && (
-              <p className="text-xs text-[#E31E24] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                {loginError}
-              </p>
-            )}
+            {loginTab === 'google' ? (
+              <div className="space-y-4">
+                <div className="space-y-2 text-xs text-slate-600 leading-relaxed">
+                  <p>
+                    Masuk menggunakan akun Google yang telah didaftarkan oleh{' '}
+                    <strong className="text-slate-900">Control Tower Lead JNE Salatiga</strong>.
+                  </p>
+                  <div className="flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-slate-500 pt-1">
+                    <span>Express Pickup Rider</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Express Pickup Driver</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Hub & Traffic Admin</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Branch Ops Head</span>
+                  </div>
+                </div>
 
-            <button
-              type="button"
-              onClick={handleGoogleLogin}
-              className="w-full min-h-[48px] rounded-xl bg-[#E31E24] px-4 py-3 text-sm font-bold text-white hover:bg-[#C8191E] transition-colors"
-            >
-              Masuk dengan Akun Google
-            </button>
+                {loginError && (
+                  <p className="text-xs text-[#E31E24] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                    {loginError}
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleGoogleLogin}
+                  className="w-full min-h-[48px] rounded-xl bg-[#E31E24] px-4 py-3 text-sm font-bold text-white hover:bg-[#C8191E] transition-colors"
+                >
+                  Masuk dengan Akun Google
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleDispatcherLogin} className="space-y-4">
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Masuk khusus meja <strong>Pickup Dispatcher (CS)</strong> menggunakan username dan
+                  password yang diberikan Control Tower Lead.
+                </p>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Username
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={dispatcherUsername}
+                    onChange={(e) => setDispatcherUsername(e.target.value)}
+                    placeholder="Contoh: cs.pagi"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-mono text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showLoginPassword ? 'text' : 'password'}
+                      required
+                      value={dispatcherPassword}
+                      onChange={(e) => setDispatcherPassword(e.target.value)}
+                      placeholder="Masukkan password"
+                      className="w-full rounded-lg border border-slate-300 pl-3 pr-10 py-2.5 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLoginPassword((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    >
+                      {showLoginPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {loginError && (
+                  <p className="text-xs text-[#E31E24] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                    {loginError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={signingInPassword}
+                  className="w-full min-h-[48px] rounded-xl bg-[#0B2265] px-4 py-3 text-sm font-bold text-white hover:bg-[#071747] disabled:opacity-60 transition-colors"
+                >
+                  {signingInPassword ? 'Memeriksa Akses...' : 'Masuk Pickup Dispatcher'}
+                </button>
+              </form>
+            )}
 
             <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
               <span className="text-[11px] text-slate-400">Siap dipasang di Android</span>
@@ -366,10 +529,10 @@ export default function App() {
             </h2>
           </div>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Email <strong className="text-slate-900">{blockedEmail}</strong>{' '}
+            Akun <strong className="text-slate-900">{formatAccountIdentifier(blockedEmail)}</strong>{' '}
             {authStatus === 'inactive'
               ? 'sedang dinonaktifkan oleh Control Tower Lead JNE Salatiga.'
-              : 'belum didaftarkan di daftar tim internal JNE Salatiga. Hubungi Control Tower Lead untuk mendaftarkan email dan peran Anda.'}
+              : 'belum didaftarkan di daftar tim internal JNE Salatiga. Hubungi Control Tower Lead untuk mendaftarkan akses Anda.'}
           </p>
           <button
             type="button"
@@ -481,7 +644,7 @@ export default function App() {
             </div>
           </header>
 
-          {/* Mobile Role Switcher (Superadmin / Admin multi-view on mobile) */}
+          {/* Mobile Role Switcher */}
           {allowedNavItems.length > 1 && (
             <div className="lg:hidden bg-white border-b border-slate-200 px-4 py-2 flex items-center gap-2 overflow-x-auto print:hidden">
               {allowedNavItems.map((item) => (
@@ -502,7 +665,7 @@ export default function App() {
           )}
 
           {toastMessage && (
-            <div className="mx-4 lg:mx-8 mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900">
+            <div className="mx-4 lg:mx-8 mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900 print:hidden">
               {toastMessage}
             </div>
           )}
@@ -517,6 +680,7 @@ export default function App() {
                 activeTaskCountByCourier={activeTaskCountByCourier}
                 onSelectPickup={setSelectedPickup}
                 onRequestReassign={setReassignTarget}
+                onRequestEdit={setEditTarget}
               />
             )}
 
@@ -536,6 +700,7 @@ export default function App() {
                 courierLocations={courierLocations}
                 onSelectPickup={setSelectedPickup}
                 onRequestReassign={setReassignTarget}
+                onRequestEdit={setEditTarget}
               />
             )}
 
@@ -545,6 +710,10 @@ export default function App() {
                 couriers={staffAccounts}
                 courierLocations={courierLocations}
                 onSelectPickup={setSelectedPickup}
+                onRequestEdit={canManagePickups ? setEditTarget : undefined}
+                onOpenCreateOrder={
+                  canManagePickups ? () => setActiveView('cs') : undefined
+                }
               />
             )}
 
@@ -564,8 +733,20 @@ export default function App() {
         <PickupDetailModal
           pickup={selectedPickup}
           onClose={() => setSelectedPickup(null)}
+          onEdit={
+            canManagePickups &&
+            (profile.role === 'atasan' ||
+              profile.role === 'admin' ||
+              profile.role === 'superadmin' ||
+              (selectedPickup.status !== 'picked_up' && selectedPickup.status !== 'failed'))
+              ? () => {
+                  setEditTarget(selectedPickup);
+                  setSelectedPickup(null);
+                }
+              : undefined
+          }
           onReassign={
-            profile.role === 'cs' || profile.role === 'admin' || profile.role === 'superadmin'
+            canManagePickups
               ? () => {
                   setReassignTarget(selectedPickup);
                   setSelectedPickup(null);
@@ -582,6 +763,15 @@ export default function App() {
           couriers={staffAccounts}
           activeTaskCountByCourier={activeTaskCountByCourier}
           onClose={() => setReassignTarget(null)}
+          onSuccess={showToast}
+        />
+      )}
+
+      {editTarget && (
+        <EditPickupModal
+          pickup={editTarget}
+          actor={profile}
+          onClose={() => setEditTarget(null)}
           onSuccess={showToast}
         />
       )}

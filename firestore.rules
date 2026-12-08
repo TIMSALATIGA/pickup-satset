@@ -23,12 +23,22 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isDispatcherPasswordAuth() {
+      return isSignedIn()
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.email is string
+        && request.auth.token.email.matches('^[a-z0-9._\\-]+@dispatcher\\.jnesalatiga\\.local$');
+    }
+
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        isDispatcherPasswordAuth()
+      );
     }
 
     function isBootstrappedSuperadmin() {
-      return isVerified() && request.auth.token.email == 'jnesala3@gmail.com';
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email == 'jnesala3@gmail.com';
     }
 
     function userDocExists() {
@@ -56,7 +66,7 @@ service cloud.firestore {
     }
 
     function isDispatcher() {
-      return isBootstrappedSuperadmin() || hasRole(['superadmin', 'admin', 'cs']);
+      return isBootstrappedSuperadmin() || hasRole(['superadmin', 'admin', 'cs', 'atasan']);
     }
 
     function isDispatcherOrManager() {
@@ -64,7 +74,7 @@ service cloud.firestore {
     }
 
     function isCourier() {
-      return hasRole(['kurir']);
+      return hasRole(['kurir', 'driver']);
     }
 
     function isAssignedCourier(assignedCourierId) {
@@ -84,7 +94,7 @@ service cloud.firestore {
     }
 
     function isValidRole(r) {
-      return r in ['superadmin', 'atasan', 'admin', 'cs', 'kurir'];
+      return r in ['superadmin', 'atasan', 'admin', 'cs', 'kurir', 'driver'];
     }
 
     function isValidZone(z) {
@@ -267,6 +277,7 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId)).data.email == request.auth.token.email.lower()
             && get(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId)).data.isActive == true
             && incoming().role == get(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId)).data.role
+            && (!isDispatcherPasswordAuth() || incoming().role == 'cs')
             && incoming().isActive == true
           )
         );
@@ -305,9 +316,16 @@ service cloud.firestore {
             && existing().status != 'picked_up'
             && existing().status != 'failed'
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'assignedCourierId', 'assignedCourierName', 'reassignmentCount',
-              'assignedAt', 'areaMismatchNote', 'notes', 'district', 'address',
+              'customerName', 'customerPhone', 'status', 'assignedCourierId', 'assignedCourierName',
+              'reassignmentCount', 'assignedAt', 'areaMismatchNote', 'notes', 'district', 'address',
               'lat', 'lng', 'packageCount', 'estimatedWeightKg', 'updatedAt'
+            ])
+          ) ||
+          (
+            hasRole(['atasan'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'customerName', 'customerPhone', 'address', 'district', 'lat', 'lng',
+              'packageCount', 'estimatedWeightKg', 'notes', 'updatedAt'
             ])
           ) ||
           (

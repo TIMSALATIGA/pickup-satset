@@ -2,15 +2,15 @@
 
 ## 1. Data Invariants
 1. **Strict RBAC Provisioning**: Only the bootstrapped Superadmin (`jnesala3@gmail.com`, verified email) or an active Superadmin in `users` can create, update, or delete `staff_accounts` and modify another user's `role` or `isActive` status.
-2. **No Self-Assigned Roles**: A newly authenticated user can only create their own `users/{uid}` document by referencing an active `staff_accounts/{inviteId}` whose `email` matches `request.auth.token.email` (with `email_verified == true`) and whose `role` matches the invite verbatim.
+2. **No Self-Assigned Roles**: A newly authenticated user can only create their own `users/{uid}` document by referencing an active `staff_accounts/{inviteId}` whose `email` matches `request.auth.token.email` (with `email_verified == true`, or password-authenticated `@dispatcher.jnesalatiga.local` strictly locked to `role == 'cs'`) and whose `role` matches the invite verbatim.
 3. **Pickup Ownership & Tiered Updates**:
-   - Only active `cs`, `admin`, or `superadmin` staff can create `pickups` (`createdById == request.auth.uid`) or reassign `assignedCourierId` / `assignedCourierName`.
-   - Active `kurir` users can ONLY read `pickups` assigned to them (`resource.data.assignedCourierId == request.auth.uid`), and can ONLY update status/proof/failure/area-mismatch fields on their assigned pickups (never reassigning couriers or changing customer metadata).
-   - Once a pickup reaches a terminal status (`picked_up` or `failed`), non-admin updates are blocked (only `admin` or `superadmin` may override if correction is needed).
-4. **Photo Validation Required on Terminal Courier States**: A courier transitioning a pickup to `picked_up` must provide non-empty `proofPhotoUrl`; transitioning to `failed` must provide both `proofPhotoUrl` and `failureReason`.
-5. **GPS Location Isolation**: A courier can only write their own `courier_locations/{courierId}` where `courierId == request.auth.uid`. Only active dispatchers/managers (`cs`, `admin`, `atasan`, `superadmin`) or the owning courier can read `courier_locations`.
+   - Only active `cs`, `atasan`, `admin`, or `superadmin` staff can create `pickups` (`createdById == request.auth.uid`), edit pickup details, or reassign `assignedCourierId` / `assignedCourierName`.
+   - Active `kurir` and `driver` users can ONLY read `pickups` assigned to them (`resource.data.assignedCourierId == request.auth.uid`), and can ONLY update status/proof/failure/area-mismatch fields on their assigned pickups (never reassigning couriers or changing customer metadata).
+   - Once a pickup reaches a terminal status (`picked_up` or `failed`), courier updates are blocked (`admin` or `superadmin` may override status if correction is needed, while `atasan` may edit descriptive customer/package metadata).
+4. **Photo Validation Required on Terminal Courier States**: A courier/driver transitioning a pickup to `picked_up` must provide non-empty `proofPhotoUrl`; transitioning to `failed` must provide both `proofPhotoUrl` and `failureReason`.
+5. **GPS Location Isolation**: A courier/driver can only write their own `courier_locations/{courierId}` where `courierId == request.auth.uid`. Only active dispatchers/managers (`cs`, `admin`, `atasan`, `superadmin`) or the owning courier/driver can read `courier_locations`.
 6. **Temporal Integrity**: `createdAt`, `updatedAt`, and `timestamp` fields are strictly validated against `request.time`.
-7. **Immutable Proof Photos**: Courier proof photos in `pickup_proofs/{proofId}` can only be created by the assigned courier (or admin/superadmin) for an existing pickup, must be compressed JPEG/PNG/WebP data URIs (`<= 350KB`), cannot be listed or updated, and can only be read by staff/assigned courier.
+7. **Immutable Proof Photos**: Courier proof photos in `pickup_proofs/{proofId}` can only be created by the assigned courier/driver (or admin/superadmin) for an existing pickup, must be compressed JPEG/PNG/WebP data URIs (`<= 350KB`), cannot be listed or updated, and can only be read by staff/assigned courier/driver.
 
 ## 2. "Dirty Dozen" Attack Payloads (Expected: PERMISSION_DENIED)
 1. **Unauthenticated Pickup Read**: `get /pickups/p1` with `auth: null`.

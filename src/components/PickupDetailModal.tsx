@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Camera, Clock, MapPin, MessageCircle, Phone, UserCheck, X } from 'lucide-react';
+import { Camera, Clock, Edit3, MapPin, MessageCircle, Phone, UserCheck, X } from 'lucide-react';
 import { fetchPickupLogs } from '../services/firestoreService';
 import { PickupLog, PickupRequest, STATUS_META } from '../types';
 import { ProofImage } from './ProofImage';
@@ -8,12 +8,14 @@ interface PickupDetailModalProps {
   pickup: PickupRequest;
   onClose: () => void;
   onReassign?: () => void;
+  onEdit?: () => void;
 }
 
 export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
   pickup,
   onClose,
   onReassign,
+  onEdit,
 }) => {
   const [logs, setLogs] = useState<PickupLog[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(true);
@@ -172,18 +174,28 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center justify-between px-6 py-3.5 border-t border-slate-200 bg-slate-50 shrink-0">
-          {onReassign && pickup.status !== 'picked_up' && pickup.status !== 'failed' ? (
-            <button
-              type="button"
-              onClick={onReassign}
-              className="rounded-lg bg-[#E31E24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#C8191E]"
-            >
-              Tugaskan Ulang ke Kurir Lain
-            </button>
-          ) : (
-            <span />
-          )}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-3.5 border-t border-slate-200 bg-slate-50 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
+            {onEdit && (
+              <button
+                type="button"
+                onClick={onEdit}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B2265] px-4 py-2 text-xs font-semibold text-white hover:bg-[#071747]"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                Edit Data Pickup
+              </button>
+            )}
+            {onReassign && pickup.status !== 'picked_up' && pickup.status !== 'failed' && (
+              <button
+                type="button"
+                onClick={onReassign}
+                className="rounded-lg bg-[#E31E24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#C8191E]"
+              >
+                Tugaskan Ulang ke Kurir Lain
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}

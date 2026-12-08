@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   Check,
   Edit3,
+  Eye,
+  EyeOff,
   Plus,
   Search,
   ShieldCheck,
@@ -10,6 +12,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { provisionPasswordAccount } from '../firebase';
 import {
   createStaffAccount,
   removeStaffAccount,
@@ -18,11 +21,15 @@ import {
 } from '../services/firestoreService';
 import {
   FIELD_LIMITS,
+  FIELD_PATTERNS,
   ROLE_DESCRIPTIONS,
   ROLE_LABELS,
   StaffAccount,
   UserProfile,
   UserRole,
+  formatAccountIdentifier,
+  isFieldAgentRole,
+  usernameToDispatcherEmail,
 } from '../types';
 
 interface SuperadminWorkspaceProps {
@@ -30,16 +37,20 @@ interface SuperadminWorkspaceProps {
   staffAccounts: StaffAccount[];
 }
 
-const ALL_ROLES: UserRole[] = ['kurir', 'cs', 'admin', 'atasan', 'superadmin'];
+const ALL_ROLES: UserRole[] = ['kurir', 'driver', 'cs', 'admin', 'atasan', 'superadmin'];
 
 export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
   currentUser,
   staffAccounts,
 }) => {
+  const [role, setRole] = useState<UserRole>('kurir');
+  const [csAuthMode, setCsAuthMode] = useState<'password' | 'google'>('password');
   const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [phone, setPhone] = useState('');
-  const [role, setRole] = useState<UserRole>('kurir');
   const [vehicleInfo, setVehicleInfo] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
@@ -50,6 +61,8 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
   const [editing, setEditing] = useState<StaffAccount | null>(null);
   const [seeding, setSeeding] = useState(false);
 
+  const isPasswordMode = role === 'cs' && csAuthMode === 'password';
+
   const filteredStaff = useMemo(() => {
     const q = search.trim().toLowerCase();
     return staffAccounts.filter((s) => {
@@ -57,7 +70,8 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
       if (!q) return true;
       return (
         s.displayName.toLowerCase().includes(q) ||
-        s.email.toLowerCase().includes(q)
+        s.email.toLowerCase().includes(q) ||
+        formatAccountIdentifier(s.email).toLowerCase().includes(q)
       );
     });
   }, [staffAccounts, roleFilter, search]);
@@ -67,23 +81,49 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
     setFormError('');
     setSuccessMsg('');
     setSubmitting(true);
+
     try {
+      let targetEmail = email.trim().toLowerCase();
+      let linkedUid: string | undefined;
+
+      if (isPasswordMode) {
+        const cleanUser = username.trim().toLowerCase().replace(/^@+/, '');
+        if (!FIELD_PATTERNS.username.test(cleanUser)) {
+          throw new Error(
+            'Username harus 3–32 karakter (huruf kecil, angka, titik, underscore, atau strip).'
+          );
+        }
+        if (password.length < 6) {
+          throw new Error('Password minimal 6 karakter.');
+        }
+        targetEmail = usernameToDispatcherEmail(cleanUser);
+        linkedUid = await provisionPasswordAccount(targetEmail, password);
+      }
+
       await createStaffAccount(currentUser.uid, {
-        email,
+        email: targetEmail,
         displayName,
         phone,
         role,
-        vehicleInfo,
+        vehicleInfo: isFieldAgentRole(role) ? vehicleInfo : '',
+        linkedUid,
       });
+
       setSuccessMsg(
-        `Akun ${displayName} (${ROLE_LABELS[role]}) berhasil dibuat. Staf dapat langsung login dengan email ${email.toLowerCase()}.`
+        isPasswordMode
+          ? `Akun ${displayName} (${ROLE_LABELS[role]}) berhasil dibuat. Operator dapat langsung login dengan username "${username
+              .trim()
+              .toLowerCase()}" dan password yang Anda atur.`
+          : `Akun ${displayName} (${ROLE_LABELS[role]}) berhasil dibuat. Staf dapat langsung login dengan Google (${targetEmail}).`
       );
       setEmail('');
+      setUsername('');
+      setPassword('');
       setDisplayName('');
       setPhone('');
       setVehicleInfo('');
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Gagal membuat akun staf.');
+      setFormError(err instanceof Error ? err.message : 'Gagal membuat akun user.');
     } finally {
       setSubmitting(false);
     }
@@ -143,7 +183,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
               <div>
                 <h2 className="text-sm font-bold text-slate-900">Buat Akun User</h2>
                 <p className="text-xs text-slate-500">
-                  Daftarkan email Google & tentukan peran akses
+                  Daftarkan akun staf & tentukan peran ekspedisi
                 </p>
               </div>
             </div>
@@ -151,23 +191,123 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
 
           <form onSubmit={handleCreate} className="p-5 space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Email Google Staf
-              </label>
-              <input
-                type="email"
-                required
-                maxLength={FIELD_LIMITS.emailMax}
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="nama.staf@gmail.com"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
-              />
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Peran</label>
+              <select
+                value={role}
+                onChange={(e) => setRole(e.target.value as UserRole)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+              >
+                {ALL_ROLES.map((r) => (
+                  <option key={r} value={r}>
+                    {ROLE_LABELS[r]}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1.5 text-[11px] text-slate-500 leading-snug">
+                {ROLE_DESCRIPTIONS[role]}
+              </p>
             </div>
+
+            {role === 'cs' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Metode Login Pickup Dispatcher
+                </label>
+                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setCsAuthMode('password')}
+                    className={`py-1.5 px-2 rounded-md text-xs font-semibold transition-colors ${
+                      csAuthMode === 'password'
+                        ? 'bg-white text-[#0B2265] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Username & Password
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCsAuthMode('google')}
+                    className={`py-1.5 px-2 rounded-md text-xs font-semibold transition-colors ${
+                      csAuthMode === 'google'
+                        ? 'bg-white text-[#0B2265] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Akun Google
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {isPasswordMode ? (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Username Dispatcher
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={32}
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="Contoh: cs.pagi atau dispatcher1"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    Bisa dipakai bersamaan dari beberapa perangkat/komputer CS.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Password Login
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Minimal 6 karakter"
+                      className="w-full rounded-lg border border-slate-300 pl-3 pr-10 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Email Google Staf
+                </label>
+                <input
+                  type="email"
+                  required
+                  maxLength={FIELD_LIMITS.emailMax}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="nama.staf@gmail.com"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                />
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Nama Lengkap
+                Nama Lengkap / Nama Meja
               </label>
               <input
                 type="text"
@@ -175,7 +315,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                 maxLength={FIELD_LIMITS.displayNameMax}
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Contoh: Andi Pratama"
+                placeholder={isPasswordMode ? 'Contoh: CS Shift Pagi' : 'Contoh: Andi Pratama'}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
               />
             </div>
@@ -195,25 +335,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Peran</label>
-              <select
-                value={role}
-                onChange={(e) => setRole(e.target.value as UserRole)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
-              >
-                {ALL_ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {ROLE_LABELS[r]}
-                  </option>
-                ))}
-              </select>
-              <p className="mt-1.5 text-[11px] text-slate-500 leading-snug">
-                {ROLE_DESCRIPTIONS[role]}
-              </p>
-            </div>
-
-            {role === 'kurir' && (
+            {isFieldAgentRole(role) && (
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Kendaraan & Plat Nomor (Opsional)
@@ -223,7 +345,11 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                   maxLength={FIELD_LIMITS.vehicleInfoMax}
                   value={vehicleInfo}
                   onChange={(e) => setVehicleInfo(e.target.value)}
-                  placeholder="Contoh: Motor Box · H 4120 SA"
+                  placeholder={
+                    role === 'driver'
+                      ? 'Contoh: Blind Van · H 8821 CC'
+                      : 'Contoh: Motor Box · H 4120 SA'
+                  }
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
                 />
               </div>
@@ -275,7 +401,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                   Daftar Akun & Hak Akses ({filteredStaff.length})
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Staf dapat login menggunakan akun Google yang terdaftar di bawah ini
+                  Staf dapat login dengan akun Google atau Username & Password (khusus Dispatcher)
                 </p>
               </div>
             </div>
@@ -287,8 +413,8 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari nama atau email..."
-                  className="rounded-lg border border-slate-200 pl-8 pr-3 py-1.5 text-xs w-48 focus:border-[#0B2265] focus:outline-none"
+                  placeholder="Cari nama, email, username..."
+                  className="rounded-lg border border-slate-200 pl-8 pr-3 py-1.5 text-xs w-52 focus:border-[#0B2265] focus:outline-none"
                 />
               </div>
               <select
@@ -310,7 +436,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
-                  <th className="py-3 px-4">Nama & Email</th>
+                  <th className="py-3 px-4">Nama & Akses Login</th>
                   <th className="py-3 px-4">Peran</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 text-right">Kelola</th>
@@ -329,11 +455,17 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                       <td className="py-3 px-4">
                         <div className="font-semibold text-slate-900">{s.displayName}</div>
                         <div className="text-[11px] text-slate-500">
-                          {s.email} · <span className="font-mono tabular-nums">{s.phone}</span>
+                          {formatAccountIdentifier(s.email)} ·{' '}
+                          <span className="font-mono tabular-nums">{s.phone}</span>
                         </div>
                       </td>
                       <td className="py-3 px-4 font-semibold text-[#0B2265]">
                         {ROLE_LABELS[s.role]}
+                        {s.vehicleInfo && (
+                          <div className="text-[11px] font-normal text-slate-400">
+                            {s.vehicleInfo}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-4">
                         <span
@@ -344,7 +476,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                           {s.isActive ? 'Aktif' : 'Nonaktif'}
                         </span>
                         <div className="text-[11px] text-slate-400">
-                          {s.linkedUid ? 'Sudah pernah login' : 'Menunggu login'}
+                          {s.linkedUid ? 'Siap / Aktif' : 'Menunggu login'}
                         </div>
                       </td>
                       <td className="py-3 px-4 text-right">
@@ -383,7 +515,9 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
           <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-xl overflow-hidden">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50">
-              <h3 className="text-sm font-bold text-slate-900">Edit Akun · {editing.email}</h3>
+              <h3 className="text-sm font-bold text-slate-900">
+                Edit Akun · {formatAccountIdentifier(editing.email)}
+              </h3>
               <button
                 type="button"
                 onClick={() => setEditing(null)}
@@ -432,6 +566,20 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                   {ROLE_DESCRIPTIONS[editing.role]}
                 </p>
               </div>
+              {isFieldAgentRole(editing.role) && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Kendaraan & Plat Nomor
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={FIELD_LIMITS.vehicleInfoMax}
+                    value={editing.vehicleInfo || ''}
+                    onChange={(e) => setEditing({ ...editing, vehicleInfo: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              )}
               <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
                 <input
                   type="checkbox"

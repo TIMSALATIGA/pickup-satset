@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRightLeft, X } from 'lucide-react';
 import { reassignPickupCourier } from '../services/firestoreService';
-import { PickupRequest, StaffAccount, UserProfile } from '../types';
+import { PickupRequest, ROLE_LABELS, StaffAccount, UserProfile, isFieldAgentRole } from '../types';
 
 interface ReassignModalProps {
   pickup: PickupRequest;
@@ -20,7 +20,7 @@ export const ReassignModal: React.FC<ReassignModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const availableCouriers = couriers.filter((c) => c.isActive && c.role === 'kurir');
+  const availableCouriers = couriers.filter((c) => c.isActive && isFieldAgentRole(c.role));
   const [selectedId, setSelectedId] = useState<string>(() => {
     const others = availableCouriers
       .filter((c) => (c.linkedUid || c.id) !== pickup.assignedCourierId)
@@ -115,7 +115,7 @@ export const ReassignModal: React.FC<ReassignModalProps> = ({
                 const activeCount = activeTaskCountByCourier[courierId] || 0;
                 return (
                   <option key={c.id} value={courierId}>
-                    {c.displayName} ({activeCount} tugas aktif)
+                    {c.displayName} · {ROLE_LABELS[c.role]} ({activeCount} tugas aktif)
                   </option>
                 );
               })}

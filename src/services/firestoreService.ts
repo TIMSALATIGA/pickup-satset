@@ -288,6 +288,7 @@ export async function createStaffAccount(
     phone: string;
     role: UserRole;
     vehicleInfo?: string;
+    linkedUid?: string;
   }
 ): Promise<string> {
   const email = input.email.trim().toLowerCase().slice(0, FIELD_LIMITS.emailMax);
@@ -296,7 +297,7 @@ export async function createStaffAccount(
   const vehicleInfo = (input.vehicleInfo || '').trim().slice(0, FIELD_LIMITS.vehicleInfoMax);
 
   if (!FIELD_PATTERNS.email.test(email)) {
-    throw new Error('Format email Google tidak valid.');
+    throw new Error('Format email atau username tidak valid.');
   }
   if (displayName.length < 2) {
     throw new Error('Nama lengkap minimal 2 karakter.');
@@ -313,6 +314,7 @@ export async function createStaffAccount(
       phone,
       role: input.role,
       ...(vehicleInfo ? { vehicleInfo } : {}),
+      ...(input.linkedUid ? { linkedUid: input.linkedUid } : {}),
       isActive: true,
       createdByUid: actorUid,
       createdAt: serverTimestamp(),
@@ -465,6 +467,62 @@ export async function createPickupRequest(
     return { pickupId, ticketCode };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `pickups/${pickupId}`);
+  }
+}
+
+export async function updatePickupDetails(
+  actor: UserProfile,
+  pickup: PickupRequest,
+  updates: {
+    customerName: string;
+    customerPhone: string;
+    address: string;
+    district: SalatigaDistrict;
+    lat: number;
+    lng: number;
+    packageCount: number;
+    estimatedWeightKg: number;
+    notes?: string;
+  }
+): Promise<void> {
+  const customerName = updates.customerName.trim().slice(0, FIELD_LIMITS.customerNameMax);
+  const customerPhone = updates.customerPhone.trim().slice(0, FIELD_LIMITS.phoneMax);
+  const address = updates.address.trim().slice(0, FIELD_LIMITS.addressMax);
+  const notes = (updates.notes || '').trim().slice(0, FIELD_LIMITS.notesMax);
+
+  if (customerName.length < 2) throw new Error('Nama pengirim minimal 2 karakter.');
+  if (!FIELD_PATTERNS.phone.test(customerPhone)) {
+    throw new Error('Nomor WA pengirim tidak valid (8–24 digit).');
+  }
+  if (address.length < 5) throw new Error('Alamat pickup minimal 5 karakter.');
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'pickups', pickup.id), {
+    customerName,
+    customerPhone,
+    address,
+    district: updates.district,
+    lat: Number(updates.lat),
+    lng: Number(updates.lng),
+    packageCount: Math.max(1, Math.min(9999, Math.round(updates.packageCount || 1))),
+    estimatedWeightKg: Math.max(0, Math.min(50000, Number(updates.estimatedWeightKg || 1))),
+    notes,
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'pickups', pickup.id, 'logs', makeSafeId('log')), {
+    action: 'status_changed' as PickupLogAction,
+    actorId: actor.uid,
+    actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
+    actorRole: actor.role,
+    note: `Data order pickup diperbarui oleh ${actor.displayName} (${customerName}, ${updates.packageCount} koli).`,
+    timestamp: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `pickups/${pickup.id}`);
   }
 }
 
@@ -749,11 +807,11 @@ export async function seedInitialSalatigaTeam(actor: UserProfile): Promise<numbe
       vehicleInfo: 'Motor Box · H 4892 SB',
     },
     {
-      id: 'stf_kurir_3',
-      email: 'kurir.dimas@gmail.com',
+      id: 'stf_driver_3',
+      email: 'driver.dimas@gmail.com',
       displayName: 'Dimas Nugroho',
       phone: '081226011103',
-      role: 'kurir',
+      role: 'driver',
       vehicleInfo: 'Blind Van · H 8821 CC',
     },
     {
