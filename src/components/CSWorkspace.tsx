@@ -100,10 +100,6 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
       lat: SALATIGA_DISTRICTS[nextDistrict].lat,
       lng: SALATIGA_DISTRICTS[nextDistrict].lng,
     });
-    if (!selectedCourierId) {
-      const suggested = suggestCourier();
-      if (suggested) setSelectedCourierId(suggested);
-    }
   };
 
   const handleParseWhatsApp = (textToParse: string) => {
@@ -121,20 +117,17 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
     setPackageCount(parsed.packageCount);
     setEstimatedWeightKg(parsed.estimatedWeightKg);
     if (parsed.notes) setNotes(parsed.notes);
-    const suggested = suggestCourier();
-    if (suggested && !selectedCourierId) setSelectedCourierId(suggested);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
-    const chosenId = selectedCourierId || suggestCourier();
-    const chosenCourier = activeCouriers.find((c) => (c.linkedUid || c.id) === chosenId);
+    const chosenCourier = selectedCourierId
+      ? activeCouriers.find((c) => (c.linkedUid || c.id) === selectedCourierId)
+      : undefined;
 
-    if (!chosenCourier) {
-      setFormError(
-        'Belum ada Express Pickup Rider atau Driver aktif. Minta Control Tower Lead menambahkan akun armada.'
-      );
+    if (selectedCourierId && !chosenCourier) {
+      setFormError('Kurir yang dipilih tidak ditemukan atau tidak aktif.');
       return;
     }
 
@@ -151,15 +144,17 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
         estimatedWeightKg,
         notes,
         rawWhatsappText,
-        assignedCourierId: chosenCourier.linkedUid || chosenCourier.id,
-        assignedCourierName: chosenCourier.displayName,
+        assignedCourierId: chosenCourier ? chosenCourier.linkedUid || chosenCourier.id : '',
+        assignedCourierName: chosenCourier ? chosenCourier.displayName : 'Belum Ditugaskan',
       });
 
       const reply = buildWhatsAppCustomerConfirmation({
         ticketCode,
         customerName: customerName.trim(),
         district,
-        courierName: chosenCourier.displayName,
+        courierName: chosenCourier
+          ? chosenCourier.displayName
+          : 'Tim Pickup JNE Salatiga (sedang dijadwalkan)',
       });
       setLastCreatedReply({ ticketCode, message: reply });
       setCopiedReply(false);
@@ -399,16 +394,26 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Tugaskan ke Kurir Area (Notifikasi Real-Time)
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Tugaskan ke Kurir Area (Opsional)
+                </label>
+                {activeCouriers.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCourierId(suggestCourier())}
+                    className="text-[11px] font-semibold text-[#0F3D4C] hover:underline"
+                  >
+                    Pilih Kurir Tersepi
+                  </button>
+                )}
+              </div>
               <select
-                required
                 value={selectedCourierId}
                 onChange={(e) => setSelectedCourierId(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
               >
-                <option value="">-- Pilih Rider / Driver Bertugas --</option>
+                <option value="">-- Masuk ke Pickup List dulu (Belum Ditugaskan) --</option>
                 {activeCouriers.map((c) => {
                   const cId = c.linkedUid || c.id;
                   const count = activeTaskCountByCourier[cId] || 0;
@@ -420,6 +425,9 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                   );
                 })}
               </select>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Biarkan kosong jika ingin menampung order di tab <strong>Pickup List</strong> terlebih dahulu.
+              </p>
             </div>
 
             <div>
@@ -448,7 +456,11 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
               className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#C83232] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#A82424] disabled:opacity-60 transition-colors"
             >
               <Send className="w-4 h-4" />
-              {submitting ? 'Mengirim ke Kurir...' : 'Buat Tiket & Kirim Notifikasi Kurir'}
+              {submitting
+                ? 'Menyimpan Tiket...'
+                : selectedCourierId
+                  ? 'Buat Tiket & Kirim Notifikasi Kurir'
+                  : 'Simpan Tiket ke Pickup List'}
             </button>
           </form>
 
@@ -526,6 +538,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                   className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
                 >
                   <option value="all">Semua Status</option>
+                  <option value="pending">Masuk Pickup List (Pending)</option>
                   <option value="mismatch">Butuh Alih Area ({mismatchPickups.length})</option>
                   <option value="assigned">Ditugaskan</option>
                   <option value="on_the_way">Menuju Lokasi</option>

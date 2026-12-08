@@ -407,7 +407,12 @@ export async function createPickupRequest(
     throw new Error('Nomor WA pelanggan tidak valid (minimal 8 digit).');
   }
   if (address.length < 5) throw new Error('Alamat pickup minimal 5 karakter.');
-  if (!input.assignedCourierId) throw new Error('Pilih kurir yang akan ditugaskan.');
+
+  const hasCourier = Boolean(input.assignedCourierId.trim());
+  const courierId = hasCourier ? input.assignedCourierId.trim() : '';
+  const courierName = hasCourier
+    ? input.assignedCourierName.trim().slice(0, FIELD_LIMITS.displayNameMax)
+    : 'Belum Ditugaskan';
 
   const pickupId = makeSafeId('pck');
   const ticketCode = generateTicketCode();
@@ -428,14 +433,14 @@ export async function createPickupRequest(
     estimatedWeightKg: Math.max(0, Math.min(50000, Number(input.estimatedWeightKg || 1))),
     ...(notes ? { notes } : {}),
     ...(rawWhatsappText ? { rawWhatsappText } : {}),
-    status: 'assigned' as PickupStatus,
-    assignedCourierId: input.assignedCourierId,
-    assignedCourierName: input.assignedCourierName.slice(0, FIELD_LIMITS.displayNameMax),
+    status: (hasCourier ? 'assigned' : 'pending') as PickupStatus,
+    assignedCourierId: courierId,
+    assignedCourierName: courierName,
     createdById: actor.uid,
     createdByName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
     reassignmentCount: 0,
     dateKey,
-    assignedAt: serverTimestamp(),
+    ...(hasCourier ? { assignedAt: serverTimestamp() } : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -445,15 +450,19 @@ export async function createPickupRequest(
     actorId: actor.uid,
     actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
     actorRole: actor.role,
-    toCourierName: input.assignedCourierName.slice(0, FIELD_LIMITS.displayNameMax),
-    note: `Tiket pickup dibuat dari konfirmasi WA dan ditugaskan ke ${input.assignedCourierName} (Area ${input.district}).`,
+    ...(hasCourier ? { toCourierName: courierName } : {}),
+    note: hasCourier
+      ? `Tiket pickup dibuat dari konfirmasi WA dan ditugaskan ke ${courierName} (Area ${input.district}).`
+      : `Tiket pickup dibuat dan masuk ke Pickup List (Area ${input.district}, menunggu penugasan kurir).`,
     timestamp: serverTimestamp(),
   });
 
   batch.set(doc(db, 'notifications', notifId), {
-    targetUserId: input.assignedCourierId,
-    title: `Pickup Baru · ${ticketCode}`,
-    message: `${customerName} (${input.district}) — ${input.packageCount} koli. Segera proses penjemputan.`,
+    targetUserId: hasCourier ? courierId : 'role:cs_admin',
+    title: hasCourier ? `Pickup Baru · ${ticketCode}` : `Pickup List Baru · ${ticketCode}`,
+    message: hasCourier
+      ? `${customerName} (${input.district}) — ${input.packageCount} koli. Segera proses penjemputan.`
+      : `${customerName} (${input.district}) — ${input.packageCount} koli masuk ke Pickup List menunggu assign kurir.`,
     type: 'new_pickup' as NotificationType,
     pickupId,
     ticketCode,
@@ -534,6 +543,7 @@ export async function reassignPickupCourier(
   note?: string
 ): Promise<void> {
   const cleanNote = (note || '').trim().slice(0, FIELD_LIMITS.notesMax);
+  const isFirstAssignment = !pickup.assignedCourierId || pickup.status === 'pending';
   const logId = makeSafeId('log');
   const notifNewId = makeSafeId('ntf');
   const batch = writeBatch(db);
@@ -542,30 +552,40 @@ export async function reassignPickupCourier(
     status: 'assigned' as PickupStatus,
     assignedCourierId: newCourierId,
     assignedCourierName: newCourierName.slice(0, FIELD_LIMITS.displayNameMax),
-    reassignmentCount: (pickup.reassignmentCount || 0) + 1,
+    reassignmentCount: isFirstAssignment
+      ? pickup.reassignmentCount || 0
+      : (pickup.reassignmentCount || 0) + 1,
     assignedAt: serverTimestamp(),
     areaMismatchNote: '',
     updatedAt: serverTimestamp(),
   });
 
   batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
-    action: 'reassigned' as PickupLogAction,
+    action: (isFirstAssignment ? 'assigned' : 'reassigned') as PickupLogAction,
     actorId: actor.uid,
     actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
     actorRole: actor.role,
-    fromCourierName: pickup.assignedCourierName.slice(0, FIELD_LIMITS.displayNameMax),
+    ...(isFirstAssignment
+      ? {}
+      : { fromCourierName: pickup.assignedCourierName.slice(0, FIELD_LIMITS.displayNameMax) }),
     toCourierName: newCourierName.slice(0, FIELD_LIMITS.displayNameMax),
     note:
       cleanNote ||
-      `Penugasan ulang dari ${pickup.assignedCourierName} ke ${newCourierName}.`,
+      (isFirstAssignment
+        ? `Ditugaskan ke ${newCourierName} melalui Pickup List.`
+        : `Penugasan ulang dari ${pickup.assignedCourierName} ke ${newCourierName}.`),
     timestamp: serverTimestamp(),
   });
 
   batch.set(doc(db, 'notifications', notifNewId), {
     targetUserId: newCourierId,
-    title: `Penugasan Ulang · ${pickup.ticketCode}`,
-    message: `Tugas dialihkan kepada Anda: ${pickup.customerName} (${pickup.district}).`,
-    type: 'reassigned' as NotificationType,
+    title: isFirstAssignment
+      ? `Pickup Baru · ${pickup.ticketCode}`
+      : `Penugasan Ulang · ${pickup.ticketCode}`,
+    message: isFirstAssignment
+      ? `Tugas pickup baru untuk Anda: ${pickup.customerName} (${pickup.district}).`
+      : `Tugas dialihkan kepada Anda: ${pickup.customerName} (${pickup.district}).`,
+    type: (isFirstAssignment ? 'new_pickup' : 'reassigned') as NotificationType,
     pickupId: pickup.id,
     ticketCode: pickup.ticketCode,
     isRead: false,
@@ -573,7 +593,7 @@ export async function reassignPickupCourier(
     createdAt: serverTimestamp(),
   });
 
-  if (pickup.assignedCourierId && pickup.assignedCourierId !== newCourierId) {
+  if (!isFirstAssignment && pickup.assignedCourierId && pickup.assignedCourierId !== newCourierId) {
     const notifOldId = makeSafeId('ntf');
     batch.set(doc(db, 'notifications', notifOldId), {
       targetUserId: pickup.assignedCourierId,
@@ -592,6 +612,75 @@ export async function reassignPickupCourier(
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `pickups/${pickup.id}`);
+  }
+}
+
+export async function assignPickupsBatch(
+  actor: UserProfile,
+  targetPickups: PickupRequest[],
+  newCourierId: string,
+  newCourierName: string
+): Promise<number> {
+  const assignable = targetPickups.filter(
+    (p) =>
+      p.status !== 'picked_up' &&
+      p.status !== 'failed' &&
+      p.assignedCourierId !== newCourierId
+  );
+  if (assignable.length === 0) return 0;
+
+  const batch = writeBatch(db);
+  const safeCourierName = newCourierName.slice(0, FIELD_LIMITS.displayNameMax);
+
+  for (const pickup of assignable.slice(0, 100)) {
+    const isFirstAssignment = !pickup.assignedCourierId || pickup.status === 'pending';
+    batch.update(doc(db, 'pickups', pickup.id), {
+      status: 'assigned' as PickupStatus,
+      assignedCourierId: newCourierId,
+      assignedCourierName: safeCourierName,
+      reassignmentCount: isFirstAssignment
+        ? pickup.reassignmentCount || 0
+        : (pickup.reassignmentCount || 0) + 1,
+      assignedAt: serverTimestamp(),
+      areaMismatchNote: '',
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'pickups', pickup.id, 'logs', makeSafeId('log')), {
+      action: (isFirstAssignment ? 'assigned' : 'reassigned') as PickupLogAction,
+      actorId: actor.uid,
+      actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
+      actorRole: actor.role,
+      ...(isFirstAssignment
+        ? {}
+        : { fromCourierName: pickup.assignedCourierName.slice(0, FIELD_LIMITS.displayNameMax) }),
+      toCourierName: safeCourierName,
+      note: isFirstAssignment
+        ? `Ditugaskan ke ${safeCourierName} melalui Pickup List.`
+        : `Dialihkan dari ${pickup.assignedCourierName} ke ${safeCourierName} melalui Pickup List.`,
+      timestamp: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'notifications', makeSafeId('ntf')), {
+      targetUserId: newCourierId,
+      title: isFirstAssignment
+        ? `Pickup Baru · ${pickup.ticketCode}`
+        : `Penugasan Ulang · ${pickup.ticketCode}`,
+      message: `${pickup.customerName} (${pickup.district}) — ${pickup.packageCount} koli.`,
+      type: (isFirstAssignment ? 'new_pickup' : 'reassigned') as NotificationType,
+      pickupId: pickup.id,
+      ticketCode: pickup.ticketCode,
+      isRead: false,
+      createdById: actor.uid,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+    return Math.min(assignable.length, 100);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'pickups');
   }
 }
 

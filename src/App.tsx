@@ -18,6 +18,7 @@ import {
   ClipboardList,
   Eye,
   EyeOff,
+  ListChecks,
   LogOut,
   PackageCheck,
   Shield,
@@ -33,6 +34,7 @@ import { NotificationCenter } from './components/NotificationCenter';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { PickupDetailModal } from './components/PickupDetailModal';
+import { PickupListWorkspace } from './components/PickupListWorkspace';
 import { ReassignModal } from './components/ReassignModal';
 import { SuperadminWorkspace } from './components/SuperadminWorkspace';
 import { OperationType, auth, db, googleProvider, handleFirestoreError } from './firebase';
@@ -56,10 +58,11 @@ import {
   usernameToDispatcherEmail,
 } from './types';
 
-type WorkspaceView = 'cs' | 'kurir' | 'admin' | 'atasan' | 'superadmin';
+type WorkspaceView = 'cs' | 'pickup_list' | 'kurir' | 'admin' | 'atasan' | 'superadmin';
 
 const WORKSPACE_NAV: { id: WorkspaceView; label: string; icon: typeof ClipboardList }[] = [
   { id: 'cs', label: 'Pickup Dispatcher', icon: ClipboardList },
+  { id: 'pickup_list', label: 'Pickup List', icon: ListChecks },
   { id: 'kurir', label: 'Rider & Driver PWA', icon: Smartphone },
   { id: 'admin', label: 'Hub & Traffic Admin', icon: PackageCheck },
   { id: 'atasan', label: 'Dashboard', icon: BarChart3 },
@@ -262,10 +265,11 @@ export default function App() {
     const counts: Record<string, number> = {};
     for (const p of pickups) {
       if (
-        p.status === 'assigned' ||
-        p.status === 'on_the_way' ||
-        p.status === 'arrived' ||
-        p.status === 'pending'
+        p.assignedCourierId &&
+        (p.status === 'assigned' ||
+          p.status === 'on_the_way' ||
+          p.status === 'arrived' ||
+          p.status === 'pending')
       ) {
         counts[p.assignedCourierId] = (counts[p.assignedCourierId] || 0) + 1;
       }
@@ -278,10 +282,14 @@ export default function App() {
     const role: UserRole = profile.role;
     if (role === 'superadmin') return WORKSPACE_NAV;
     if (role === 'admin') {
-      return WORKSPACE_NAV.filter((v) => v.id === 'admin' || v.id === 'cs' || v.id === 'kurir');
+      return WORKSPACE_NAV.filter(
+        (v) => v.id === 'admin' || v.id === 'cs' || v.id === 'pickup_list' || v.id === 'kurir'
+      );
     }
     if (role === 'atasan') return WORKSPACE_NAV.filter((v) => v.id === 'atasan' || v.id === 'cs');
-    if (role === 'cs') return WORKSPACE_NAV.filter((v) => v.id === 'cs');
+    if (role === 'cs') {
+      return WORKSPACE_NAV.filter((v) => v.id === 'cs' || v.id === 'pickup_list');
+    }
     return WORKSPACE_NAV.filter((v) => v.id === 'kurir');
   }, [profile]);
 
@@ -698,6 +706,19 @@ export default function App() {
                 onRequestEdit={setEditTarget}
               />
             )}
+
+            {activeView === 'pickup_list' &&
+              (profile.role === 'superadmin' ||
+                profile.role === 'admin' ||
+                profile.role === 'cs') && (
+                <PickupListWorkspace
+                  currentUser={profile}
+                  pickups={pickups}
+                  couriers={staffAccounts}
+                  onSelectPickup={setSelectedPickup}
+                  onOpenCreateOrder={() => setActiveView('cs')}
+                />
+              )}
 
             {activeView === 'kurir' && (
               <CourierMobilePWA
