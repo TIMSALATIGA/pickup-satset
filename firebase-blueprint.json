@@ -1,0 +1,477 @@
+{
+  "entities": {
+    "StaffAccount": {
+      "title": "StaffAccount",
+      "description": "Pre-registered JNE Salatiga staff account created by Superadmin for role-based access provisioning.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s]{8,24}$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["superadmin", "atasan", "admin", "cs", "kurir"]
+        },
+        "vehicleInfo": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "linkedUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "email",
+        "displayName",
+        "phone",
+        "role",
+        "isActive",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Active authenticated user profile bound to Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inviteId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "role": {
+          "type": "string",
+          "enum": ["superadmin", "atasan", "admin", "cs", "kurir"]
+        },
+        "vehicleInfo": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "phone",
+        "role",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PickupRequest": {
+      "title": "PickupRequest",
+      "description": "Customer pickup request created by CS from WhatsApp confirmation and tracked through courier completion or failure.",
+      "type": "object",
+      "properties": {
+        "ticketCode": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^SLG-[0-9]{8}-[0-9]{3,4}$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "customerPhone": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s]{8,24}$"
+        },
+        "address": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 300
+        },
+        "district": {
+          "type": "string",
+          "enum": ["Sidorejo", "Sidomukti", "Argomulyo", "Tingkir"]
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "packageCount": {
+          "type": "number"
+        },
+        "estimatedWeightKg": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "rawWhatsappText": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "assigned",
+            "on_the_way",
+            "arrived",
+            "picked_up",
+            "failed",
+            "reassigned_needed"
+          ]
+        },
+        "assignedCourierId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "assignedCourierName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdById": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "proofPhotoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "proofNote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "failureReason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "areaMismatchNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "reassignmentCount": {
+          "type": "number"
+        },
+        "dateKey": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "assignedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "pickedUpAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ticketCode",
+        "customerName",
+        "customerPhone",
+        "address",
+        "district",
+        "lat",
+        "lng",
+        "packageCount",
+        "estimatedWeightKg",
+        "status",
+        "assignedCourierId",
+        "assignedCourierName",
+        "createdById",
+        "createdByName",
+        "reassignmentCount",
+        "dateKey",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PickupLog": {
+      "title": "PickupLog",
+      "description": "Audit trail entry for pickup lifecycle transitions and reassignments.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "created",
+            "assigned",
+            "status_changed",
+            "area_mismatch",
+            "reassigned",
+            "completed",
+            "failed"
+          ]
+        },
+        "actorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["superadmin", "atasan", "admin", "cs", "kurir"]
+        },
+        "fromCourierName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "toCourierName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["action", "actorId", "actorName", "actorRole", "note", "timestamp"]
+    },
+    "CourierLocation": {
+      "title": "CourierLocation",
+      "description": "Live GPS position broadcast by a courier Android PWA.",
+      "type": "object",
+      "properties": {
+        "courierId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courierName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "accuracy": {
+          "type": "number"
+        },
+        "isSharing": {
+          "type": "boolean"
+        },
+        "activePickupId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "courierId",
+        "courierName",
+        "lat",
+        "lng",
+        "isSharing",
+        "updatedAt"
+      ]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Real-time notification targeted to a courier or CS/Admin dispatcher.",
+      "type": "object",
+      "properties": {
+        "targetUserId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "type": {
+          "type": "string",
+          "enum": ["new_pickup", "reassigned", "area_mismatch", "completed", "failed"]
+        },
+        "pickupId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ticketCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "isRead": {
+          "type": "boolean"
+        },
+        "createdById": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "targetUserId",
+        "title",
+        "message",
+        "type",
+        "pickupId",
+        "ticketCode",
+        "isRead",
+        "createdById",
+        "createdAt"
+      ]
+    },
+    "PickupProof": {
+      "title": "PickupProof",
+      "description": "Compact compressed JPEG proof photo stored separately from main pickup tickets to keep Spark tier quota efficient.",
+      "type": "object",
+      "properties": {
+        "pickupId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ticketCode": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 32
+        },
+        "uploadedById": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 350000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["pickupId", "ticketCode", "uploadedById", "dataUrl", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/staff_accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/StaffAccount" },
+      "description": "Pre-registered JNE Salatiga staff directory managed by Superadmin."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Active authenticated user profiles keyed by Firebase Auth UID."
+    },
+    "/pickups/{pickupId}": {
+      "schema": { "$ref": "#/entities/PickupRequest" },
+      "description": "Pickup request tickets created by CS and executed by couriers."
+    },
+    "/pickups/{pickupId}/logs/{logId}": {
+      "schema": { "$ref": "#/entities/PickupLog" },
+      "description": "Immutable audit trail entries for pickup status transitions and reassignments."
+    },
+    "/courier_locations/{courierId}": {
+      "schema": { "$ref": "#/entities/CourierLocation" },
+      "description": "Live GPS coordinates updated by active couriers."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Targeted real-time notifications for couriers and dispatchers."
+    },
+    "/pickup_proofs/{proofId}": {
+      "schema": { "$ref": "#/entities/PickupProof" },
+      "description": "Compressed courier pickup/failure photo proofs referenced via fsproof://{proofId}."
+    }
+  }
+}

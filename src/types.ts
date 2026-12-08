@@ -1,0 +1,240 @@
+export type UserRole = 'superadmin' | 'atasan' | 'admin' | 'cs' | 'kurir';
+
+export type SalatigaDistrict = 'Sidorejo' | 'Sidomukti' | 'Argomulyo' | 'Tingkir';
+
+export type PickupStatus =
+  | 'pending'
+  | 'assigned'
+  | 'on_the_way'
+  | 'arrived'
+  | 'picked_up'
+  | 'failed'
+  | 'reassigned_needed';
+
+export type NotificationType =
+  | 'new_pickup'
+  | 'reassigned'
+  | 'area_mismatch'
+  | 'completed'
+  | 'failed';
+
+export type PickupLogAction =
+  | 'created'
+  | 'assigned'
+  | 'status_changed'
+  | 'area_mismatch'
+  | 'reassigned'
+  | 'completed'
+  | 'failed';
+
+export interface StaffAccount {
+  id: string;
+  email: string;
+  displayName: string;
+  phone: string;
+  role: UserRole;
+  vehicleInfo?: string;
+  isActive: boolean;
+  linkedUid?: string;
+  createdByUid: string;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
+export interface UserProfile {
+  uid: string;
+  inviteId?: string;
+  email: string;
+  displayName: string;
+  phone: string;
+  role: UserRole;
+  vehicleInfo?: string;
+  isActive: boolean;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
+export interface PickupRequest {
+  id: string;
+  ticketCode: string;
+  customerName: string;
+  customerPhone: string;
+  address: string;
+  district: SalatigaDistrict;
+  lat: number;
+  lng: number;
+  packageCount: number;
+  estimatedWeightKg: number;
+  notes?: string;
+  rawWhatsappText?: string;
+  status: PickupStatus;
+  assignedCourierId: string;
+  assignedCourierName: string;
+  createdById: string;
+  createdByName: string;
+  proofPhotoUrl?: string;
+  proofNote?: string;
+  failureReason?: string;
+  areaMismatchNote?: string;
+  reassignmentCount: number;
+  dateKey: string;
+  assignedAt: Date | null;
+  pickedUpAt: Date | null;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
+export interface PickupLog {
+  id: string;
+  action: PickupLogAction;
+  actorId: string;
+  actorName: string;
+  actorRole: UserRole;
+  fromCourierName?: string;
+  toCourierName?: string;
+  note: string;
+  timestamp: Date | null;
+}
+
+export interface CourierLocation {
+  courierId: string;
+  courierName: string;
+  lat: number;
+  lng: number;
+  accuracy?: number;
+  isSharing: boolean;
+  activePickupId?: string;
+  updatedAt: Date | null;
+}
+
+export interface NotificationItem {
+  id: string;
+  targetUserId: string;
+  title: string;
+  message: string;
+  type: NotificationType;
+  pickupId: string;
+  ticketCode: string;
+  isRead: boolean;
+  createdById: string;
+  createdAt: Date | null;
+}
+
+export const FIELD_LIMITS = {
+  emailMax: 160,
+  displayNameMax: 80,
+  phoneMax: 24,
+  vehicleInfoMax: 60,
+  customerNameMax: 100,
+  addressMax: 300,
+  notesMax: 400,
+  rawWhatsappMax: 1200,
+  proofPhotoUrlMax: 500,
+  proofNoteMax: 400,
+  failureReasonMax: 200,
+  areaMismatchNoteMax: 200,
+} as const;
+
+export const FIELD_PATTERNS = {
+  email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+  phone: /^[0-9+\-\s]{8,24}$/,
+  ticketCode: /^SLG-[0-9]{8}-[0-9]{3,4}$/,
+  dateKey: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
+} as const;
+
+export const BOOTSTRAPPED_SUPERADMIN_EMAIL = 'jnesala3@gmail.com';
+
+export const SALATIGA_HUB = {
+  name: 'Kantor Cabang Salatiga',
+  address: 'Sidorejo Lor, Kec. Sidorejo, Kota Salatiga',
+  lat: -7.3264,
+  lng: 110.4996,
+} as const;
+
+export const SALATIGA_DISTRICTS: Record<
+  SalatigaDistrict,
+  { label: string; lat: number; lng: number; keywords: string[] }
+> = {
+  Sidorejo: {
+    label: 'Kec. Sidorejo',
+    lat: -7.3195,
+    lng: 110.4968,
+    keywords: ['sidorejo', 'blotongan', 'bugel', 'kauman', 'pulutan', 'kemiri', 'diponegoro', 'imam bonjol', 'osamaliki'],
+  },
+  Sidomukti: {
+    label: 'Kec. Sidomukti',
+    lat: -7.3348,
+    lng: 110.4932,
+    keywords: ['sidomukti', 'kalicacing', 'kecandran', 'dukuh', 'mangunsari', 'ahmad yani', 'merak', 'wisanggeni'],
+  },
+  Argomulyo: {
+    label: 'Kec. Argomulyo',
+    lat: -7.3502,
+    lng: 110.5021,
+    keywords: ['argomulyo', 'tegalrejo', 'cebongan', 'ledok', 'noborejo', 'randuacir', 'kumpulrejo', 'widosari'],
+  },
+  Tingkir: {
+    label: 'Kec. Tingkir',
+    lat: -7.3396,
+    lng: 110.5224,
+    keywords: ['tingkir', 'kutowinangun', 'gendongan', 'kalibening', 'sudirman', 'bringin'],
+  },
+};
+
+export const ROLE_LABELS: Record<UserRole, string> = {
+  superadmin: 'Superadmin',
+  atasan: 'Atasan Cabang',
+  admin: 'Admin Operasional',
+  cs: 'Customer Service',
+  kurir: 'Kurir Lapangan',
+};
+
+export const STATUS_META: Record<
+  PickupStatus,
+  { label: string; textClass: string; mapColor: string }
+> = {
+  pending: {
+    label: 'Menunggu Penugasan',
+    textClass: 'text-slate-600',
+    mapColor: '#64748B',
+  },
+  assigned: {
+    label: 'Ditugaskan',
+    textClass: 'text-blue-700',
+    mapColor: '#0B2265',
+  },
+  on_the_way: {
+    label: 'Menuju Lokasi',
+    textClass: 'text-amber-700',
+    mapColor: '#D97706',
+  },
+  arrived: {
+    label: 'Tiba di Lokasi',
+    textClass: 'text-indigo-700',
+    mapColor: '#4338CA',
+  },
+  picked_up: {
+    label: 'Selesai Pickup',
+    textClass: 'text-emerald-700',
+    mapColor: '#16A34A',
+  },
+  failed: {
+    label: 'Gagal Pickup',
+    textClass: 'text-red-700',
+    mapColor: '#DC2626',
+  },
+  reassigned_needed: {
+    label: 'Butuh Alih Area',
+    textClass: 'text-orange-700',
+    mapColor: '#E31E24',
+  },
+};
+
+export const FAILURE_REASONS = [
+  'Toko / Rumah Tutup',
+  'Paket Belum Siap Dikirim',
+  'Alamat Tidak Ditemukan',
+  'Pengirim Membatalkan Pickup',
+  'Pelanggan Tidak Dapat Dihubungi',
+  'Muatan Melebihi Kapasitas',
+] as const;

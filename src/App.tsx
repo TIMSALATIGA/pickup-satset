@@ -1,0 +1,590 @@
+import { useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  collection,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  where,
+} from 'firebase/firestore';
+import {
+  BarChart3,
+  ClipboardList,
+  LogOut,
+  PackageCheck,
+  Shield,
+  Smartphone,
+  Truck,
+  Users,
+} from 'lucide-react';
+import { AdminMonitorWorkspace } from './components/AdminMonitorWorkspace';
+import { AtasanDashboard } from './components/AtasanDashboard';
+import { CSWorkspace } from './components/CSWorkspace';
+import { CourierMobilePWA } from './components/CourierMobilePWA';
+import { NotificationCenter } from './components/NotificationCenter';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { PickupDetailModal } from './components/PickupDetailModal';
+import { ReassignModal } from './components/ReassignModal';
+import { SuperadminWorkspace } from './components/SuperadminWorkspace';
+import { OperationType, auth, db, googleProvider, handleFirestoreError } from './firebase';
+import {
+  mapCourierLocation,
+  mapNotification,
+  mapPickup,
+  mapStaffAccount,
+  resolveOrCreateUserProfile,
+} from './services/firestoreService';
+import {
+  CourierLocation,
+  NotificationItem,
+  PickupRequest,
+  ROLE_LABELS,
+  StaffAccount,
+  UserProfile,
+  UserRole,
+} from './types';
+
+type WorkspaceView = 'cs' | 'kurir' | 'admin' | 'atasan' | 'superadmin';
+
+const WORKSPACE_NAV: { id: WorkspaceView; label: string; icon: typeof ClipboardList }[] = [
+  { id: 'cs', label: 'CS & Dispatch WA', icon: ClipboardList },
+  { id: 'kurir', label: 'Aplikasi Kurir', icon: Smartphone },
+  { id: 'admin', label: 'Monitor Admin', icon: PackageCheck },
+  { id: 'atasan', label: 'Dashboard', icon: BarChart3 },
+  { id: 'superadmin', label: 'Akun Superadmin', icon: Users },
+];
+
+export default function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [authStatus, setAuthStatus] = useState<
+    'signed_out' | 'loading' | 'ready' | 'uninvited' | 'inactive'
+  >('loading');
+  const [blockedEmail, setBlockedEmail] = useState('');
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [loginError, setLoginError] = useState('');
+
+  const [activeView, setActiveView] = useState<WorkspaceView>('cs');
+
+  const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
+  const [pickups, setPickups] = useState<PickupRequest[]>([]);
+  const [courierLocations, setCourierLocations] = useState<CourierLocation[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+
+  const [selectedPickup, setSelectedPickup] = useState<PickupRequest | null>(null);
+  const [reassignTarget, setReassignTarget] = useState<PickupRequest | null>(null);
+  const [toastMessage, setToastMessage] = useState('');
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setProfile(null);
+        setAuthStatus('signed_out');
+        setAuthReady(true);
+        return;
+      }
+
+      setAuthStatus('loading');
+      try {
+        const res = await resolveOrCreateUserProfile(fbUser);
+        if (res.status === 'ready') {
+          setProfile(res.profile);
+          setActiveView(res.profile.role);
+          setAuthStatus('ready');
+        } else if (res.status === 'uninvited') {
+          setBlockedEmail(res.email);
+          setProfile(null);
+          setAuthStatus('uninvited');
+        } else {
+          setBlockedEmail(res.email);
+          setProfile(null);
+          setAuthStatus('inactive');
+        }
+      } catch (err) {
+        setLoginError(err instanceof Error ? err.message : 'Gagal memuat profil akun.');
+        setAuthStatus('signed_out');
+      } finally {
+        setAuthReady(true);
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Real-time Firestore listeners gated on authReady + active profile
+  useEffect(() => {
+    if (!authReady || authStatus !== 'ready' || !profile) return;
+
+    const uid = profile.uid;
+    const role = profile.role;
+    const unsubs: (() => void)[] = [];
+
+    // 1. Pickups listener
+    if (role === 'kurir') {
+      const courierKeys = profile.inviteId ? [uid, profile.inviteId] : [uid];
+      const qPickups = query(
+        collection(db, 'pickups'),
+        where('assignedCourierId', 'in', courierKeys),
+        limit(80)
+      );
+      unsubs.push(
+        onSnapshot(
+          qPickups,
+          (snap) => {
+            const list = snap.docs
+              .map((d) => mapPickup(d.id, d.data()))
+              .sort(
+                (a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0)
+              );
+            setPickups(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'pickups')
+        )
+      );
+    } else {
+      const qPickups = query(
+        collection(db, 'pickups'),
+        orderBy('createdAt', 'desc'),
+        limit(120)
+      );
+      unsubs.push(
+        onSnapshot(
+          qPickups,
+          (snap) => {
+            setPickups(snap.docs.map((d) => mapPickup(d.id, d.data())));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'pickups')
+        )
+      );
+    }
+
+    // 2. Staff Accounts (for CS, Admin, Atasan, Superadmin)
+    if (role !== 'kurir') {
+      const qStaff = query(collection(db, 'staff_accounts'), limit(100));
+      unsubs.push(
+        onSnapshot(
+          qStaff,
+          (snap) => {
+            const list = snap.docs
+              .map((d) => mapStaffAccount(d.id, d.data()))
+              .sort((a, b) => a.displayName.localeCompare(b.displayName));
+            setStaffAccounts(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'staff_accounts')
+        )
+      );
+    }
+
+    // 3. Courier Live Locations
+    if (role === 'kurir') {
+      const qLoc = query(
+        collection(db, 'courier_locations'),
+        where('courierId', '==', uid),
+        limit(1)
+      );
+      unsubs.push(
+        onSnapshot(
+          qLoc,
+          (snap) => {
+            setCourierLocations(snap.docs.map((d) => mapCourierLocation(d.id, d.data())));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'courier_locations')
+        )
+      );
+    } else {
+      const qLoc = query(collection(db, 'courier_locations'), limit(50));
+      unsubs.push(
+        onSnapshot(
+          qLoc,
+          (snap) => {
+            setCourierLocations(snap.docs.map((d) => mapCourierLocation(d.id, d.data())));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'courier_locations')
+        )
+      );
+    }
+
+    // 4. Real-time Notifications
+    const targetIds =
+      role === 'kurir'
+        ? profile.inviteId
+          ? [uid, profile.inviteId]
+          : [uid]
+        : role === 'cs' || role === 'admin' || role === 'superadmin'
+          ? [uid, 'role:cs_admin']
+          : [uid];
+
+    const qNotif = query(
+      collection(db, 'notifications'),
+      where('targetUserId', 'in', targetIds),
+      limit(40)
+    );
+    unsubs.push(
+      onSnapshot(
+        qNotif,
+        (snap) => {
+          const list = snap.docs
+            .map((d) => mapNotification(d.id, d.data()))
+            .sort(
+              (a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0)
+            );
+          setNotifications(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
+      )
+    );
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authReady, authStatus, profile]);
+
+  const activeTaskCountByCourier = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const p of pickups) {
+      if (
+        p.status === 'assigned' ||
+        p.status === 'on_the_way' ||
+        p.status === 'arrived' ||
+        p.status === 'pending'
+      ) {
+        counts[p.assignedCourierId] = (counts[p.assignedCourierId] || 0) + 1;
+      }
+    }
+    return counts;
+  }, [pickups]);
+
+  const allowedNavItems = useMemo(() => {
+    if (!profile) return [];
+    const role: UserRole = profile.role;
+    if (role === 'superadmin') return WORKSPACE_NAV;
+    if (role === 'admin') return WORKSPACE_NAV.filter((v) => v.id === 'admin' || v.id === 'cs');
+    if (role === 'atasan') return WORKSPACE_NAV.filter((v) => v.id === 'atasan');
+    if (role === 'cs') return WORKSPACE_NAV.filter((v) => v.id === 'cs');
+    return WORKSPACE_NAV.filter((v) => v.id === 'kurir');
+  }, [profile]);
+
+  const handleGoogleLogin = async () => {
+    setLoginError('');
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : 'Login Google dibatalkan.');
+    }
+  };
+
+  const handleLogout = async () => {
+    await signOut(auth);
+  };
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(''), 4000);
+  };
+
+  if (authStatus === 'loading') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <div className="text-center space-y-2">
+          <div className="w-10 h-10 rounded-xl bg-[#0B2265] text-white font-bold flex items-center justify-center mx-auto">
+            JNE
+          </div>
+          <p className="text-xs font-semibold text-slate-600">
+            Menyiapkan Sistem Monitoring JNE Salatiga...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus === 'signed_out') {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-6">
+        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white overflow-hidden">
+          <div className="bg-[#0B2265] px-7 py-6 text-white">
+            <div className="flex items-center justify-between">
+              <span className="text-lg font-extrabold tracking-tight">
+                JNE Salatiga Pickup Command
+              </span>
+              <Truck className="w-5 h-5 text-[#FCA5A5]" />
+            </div>
+            <p className="mt-1.5 text-xs text-blue-100 leading-relaxed">
+              Portal operasional internal tim JNE Express Cabang Salatiga untuk monitoring pickup
+              request, pelacakan GPS kurir, dan validasi bukti penjemputan.
+            </p>
+          </div>
+
+          <div className="p-7 space-y-5">
+            <div className="space-y-2 text-xs text-slate-600 leading-relaxed">
+              <p>
+                Masuk menggunakan akun Google yang telah didaftarkan oleh{' '}
+                <strong className="text-slate-900">Superadmin JNE Salatiga</strong>.
+              </p>
+              <div className="flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-slate-500 pt-1">
+                <span>CS Dispatch</span>
+                <span aria-hidden="true">·</span>
+                <span>Kurir Android PWA</span>
+                <span aria-hidden="true">·</span>
+                <span>Admin Monitor</span>
+                <span aria-hidden="true">·</span>
+                <span>Dashboard</span>
+              </div>
+            </div>
+
+            {loginError && (
+              <p className="text-xs text-[#E31E24] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                {loginError}
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              className="w-full min-h-[48px] rounded-xl bg-[#E31E24] px-4 py-3 text-sm font-bold text-white hover:bg-[#C8191E] transition-colors"
+            >
+              Masuk dengan Akun Google
+            </button>
+
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+              <span className="text-[11px] text-slate-400">Siap dipasang di Android</span>
+              <PWAInstallButton compact />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus === 'uninvited' || authStatus === 'inactive') {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-2xl border border-slate-200 bg-white p-7 space-y-4">
+          <div className="flex items-center gap-3 text-[#E31E24]">
+            <Shield className="w-6 h-6 shrink-0" />
+            <h2 className="text-lg font-bold text-slate-900">
+              {authStatus === 'inactive' ? 'Akun Dinonaktifkan' : 'Akun Belum Terdaftar'}
+            </h2>
+          </div>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            Email <strong className="text-slate-900">{blockedEmail}</strong>{' '}
+            {authStatus === 'inactive'
+              ? 'sedang dinonaktifkan oleh Superadmin JNE Salatiga.'
+              : 'belum didaftarkan di daftar tim internal JNE Salatiga. Hubungi Superadmin untuk mendaftarkan email dan peran Anda.'}
+          </p>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full rounded-xl bg-[#0B2265] py-2.5 text-sm font-semibold text-white hover:bg-[#071747]"
+          >
+            Keluar & Gunakan Akun Lain
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!profile) return null;
+
+  const currentNavMeta =
+    WORKSPACE_NAV.find((n) => n.id === activeView) || WORKSPACE_NAV[0];
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      <div className="flex-1 flex">
+        {/* Desktop Sidebar (Navy JNE) */}
+        <aside className="hidden lg:flex lg:w-64 lg:flex-col bg-[#0B2265] text-white shrink-0 print:hidden">
+          <div className="px-6 py-5 border-b border-white/10">
+            <div className="text-base font-extrabold tracking-tight whitespace-nowrap">
+              JNE Salatiga
+            </div>
+            <div className="text-[11px] text-blue-200 mt-0.5">Pickup Command Center</div>
+          </div>
+
+          <nav className="flex-1 px-3 py-4 space-y-1">
+            {allowedNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveView(item.id)}
+                  className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                    isActive
+                      ? 'bg-[#E31E24] text-white font-semibold'
+                      : 'text-blue-100 hover:bg-white/10'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="p-4 border-t border-white/10 space-y-3">
+            <div className="text-xs">
+              <div className="font-semibold text-white truncate">{profile.displayName}</div>
+              <div className="text-[11px] text-blue-200 truncate">
+                {ROLE_LABELS[profile.role]}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-white/20 bg-white/5 px-3 py-2 text-xs font-semibold text-white hover:bg-white/10"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Keluar
+            </button>
+          </div>
+        </aside>
+
+        {/* Main Workspace */}
+        <div className="flex-1 min-w-0 flex flex-col">
+          {/* Compact Top Header */}
+          <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 lg:px-8 h-14 flex items-center justify-between gap-4 print:hidden">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="lg:hidden font-extrabold text-sm text-[#0B2265] whitespace-nowrap">
+                JNE Salatiga
+              </span>
+              <span className="hidden lg:inline text-sm font-bold text-slate-900 whitespace-nowrap">
+                {currentNavMeta.label}
+              </span>
+              <span className="hidden sm:inline text-xs text-slate-400" aria-hidden="true">
+                ·
+              </span>
+              <span className="hidden sm:inline text-xs text-slate-500 truncate">
+                {profile.displayName} ({ROLE_LABELS[profile.role]})
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              <div className="hidden sm:block">
+                <PWAInstallButton compact />
+              </div>
+              <NotificationCenter
+                notifications={notifications}
+                onSelectPickup={(pickupId) => {
+                  const found = pickups.find((p) => p.id === pickupId);
+                  if (found) setSelectedPickup(found);
+                }}
+              />
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="Keluar"
+                className="lg:hidden inline-flex items-center justify-center min-h-[40px] min-w-[40px] rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          </header>
+
+          {/* Mobile Role Switcher (Superadmin / Admin multi-view on mobile) */}
+          {allowedNavItems.length > 1 && (
+            <div className="lg:hidden bg-white border-b border-slate-200 px-4 py-2 flex items-center gap-2 overflow-x-auto print:hidden">
+              {allowedNavItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveView(item.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 ${
+                    activeView === item.id
+                      ? 'bg-[#0B2265] text-white'
+                      : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {toastMessage && (
+            <div className="mx-4 lg:mx-8 mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900">
+              {toastMessage}
+            </div>
+          )}
+
+          <main className="flex-1 p-4 lg:p-8 max-w-[1440px] w-full mx-auto">
+            {activeView === 'cs' && (
+              <CSWorkspace
+                currentUser={profile}
+                pickups={pickups}
+                couriers={staffAccounts}
+                courierLocations={courierLocations}
+                activeTaskCountByCourier={activeTaskCountByCourier}
+                onSelectPickup={setSelectedPickup}
+                onRequestReassign={setReassignTarget}
+              />
+            )}
+
+            {activeView === 'kurir' && (
+              <CourierMobilePWA
+                currentUser={profile}
+                pickups={pickups}
+                courierLocations={courierLocations}
+                onSelectPickup={setSelectedPickup}
+              />
+            )}
+
+            {activeView === 'admin' && (
+              <AdminMonitorWorkspace
+                pickups={pickups}
+                couriers={staffAccounts}
+                courierLocations={courierLocations}
+                onSelectPickup={setSelectedPickup}
+                onRequestReassign={setReassignTarget}
+              />
+            )}
+
+            {activeView === 'atasan' && (
+              <AtasanDashboard
+                pickups={pickups}
+                couriers={staffAccounts}
+                courierLocations={courierLocations}
+                onSelectPickup={setSelectedPickup}
+              />
+            )}
+
+            {activeView === 'superadmin' && (
+              <SuperadminWorkspace
+                currentUser={profile}
+                staffAccounts={staffAccounts}
+              />
+            )}
+          </main>
+        </div>
+      </div>
+
+      <OfflineIndicator />
+
+      {selectedPickup && (
+        <PickupDetailModal
+          pickup={selectedPickup}
+          onClose={() => setSelectedPickup(null)}
+          onReassign={
+            profile.role === 'cs' || profile.role === 'admin' || profile.role === 'superadmin'
+              ? () => {
+                  setReassignTarget(selectedPickup);
+                  setSelectedPickup(null);
+                }
+              : undefined
+          }
+        />
+      )}
+
+      {reassignTarget && (
+        <ReassignModal
+          pickup={reassignTarget}
+          actor={profile}
+          couriers={staffAccounts}
+          activeTaskCountByCourier={activeTaskCountByCourier}
+          onClose={() => setReassignTarget(null)}
+          onSuccess={showToast}
+        />
+      )}
+    </div>
+  );
+}

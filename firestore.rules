@@ -1,0 +1,424 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedSuperadmin() {
+      return isVerified() && request.auth.token.email == 'jnesala3@gmail.com';
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveStaff() {
+      return isVerified() && userDocExists() && currentUserData().isActive == true;
+    }
+
+    function hasRole(roles) {
+      return isActiveStaff() && currentUserData().role in roles;
+    }
+
+    function isSuperadmin() {
+      return isBootstrappedSuperadmin() || hasRole(['superadmin']);
+    }
+
+    function isAdminOrSuper() {
+      return isBootstrappedSuperadmin() || hasRole(['superadmin', 'admin']);
+    }
+
+    function isDispatcher() {
+      return isBootstrappedSuperadmin() || hasRole(['superadmin', 'admin', 'cs']);
+    }
+
+    function isDispatcherOrManager() {
+      return isBootstrappedSuperadmin() || hasRole(['superadmin', 'admin', 'cs', 'atasan']);
+    }
+
+    function isCourier() {
+      return hasRole(['kurir']);
+    }
+
+    function isAssignedCourier(assignedCourierId) {
+      return assignedCourierId == request.auth.uid || (
+        userDocExists() &&
+        currentUserData().keys().hasAny(['inviteId']) &&
+        assignedCourierId == currentUserData().inviteId
+      );
+    }
+
+    function isNotificationRecipient(targetUserId) {
+      return targetUserId == request.auth.uid || (
+        userDocExists() &&
+        currentUserData().keys().hasAny(['inviteId']) &&
+        targetUserId == currentUserData().inviteId
+      );
+    }
+
+    function isValidRole(r) {
+      return r in ['superadmin', 'atasan', 'admin', 'cs', 'kurir'];
+    }
+
+    function isValidZone(z) {
+      return z in ['Sidorejo', 'Sidomukti', 'Argomulyo', 'Tingkir', 'Semua Area'];
+    }
+
+    function isValidDistrict(d) {
+      return d in ['Sidorejo', 'Sidomukti', 'Argomulyo', 'Tingkir'];
+    }
+
+    function isValidPickupStatus(s) {
+      return s in ['pending', 'assigned', 'on_the_way', 'arrived', 'picked_up', 'failed', 'reassigned_needed'];
+    }
+
+    // --- Validation Blueprints ---
+    function isValidStaffAccount(data) {
+      return data.keys().hasAll(['email', 'displayName', 'phone', 'role', 'isActive', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'phone', 'role', 'zone', 'vehicleInfo', 'isActive', 'linkedUid', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
+        && data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 24 && data.phone.matches('^[0-9+\\-\\s]{8,24}$')
+        && data.role is string && isValidRole(data.role)
+        && (!data.keys().hasAny(['zone']) || (data.zone is string && isValidZone(data.zone)))
+        && (!data.keys().hasAny(['vehicleInfo']) || (data.vehicleInfo is string && data.vehicleInfo.size() <= 60))
+        && data.isActive is bool
+        && (!data.keys().hasAny(['linkedUid']) || (data.linkedUid is string && data.linkedUid.size() <= 128))
+        && data.createdByUid is string && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'phone', 'role', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'inviteId', 'email', 'displayName', 'phone', 'role', 'zone', 'vehicleInfo', 'isActive', 'createdAt', 'updatedAt'])
+        && data.uid is string && isValidId(data.uid)
+        && (!data.keys().hasAny(['inviteId']) || (data.inviteId is string && isValidId(data.inviteId)))
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
+        && data.phone is string && data.phone.size() <= 24
+        && data.role is string && isValidRole(data.role)
+        && (!data.keys().hasAny(['zone']) || (data.zone is string && isValidZone(data.zone)))
+        && (!data.keys().hasAny(['vehicleInfo']) || (data.vehicleInfo is string && data.vehicleInfo.size() <= 60))
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPickup(data) {
+      return data.keys().hasAll([
+          'ticketCode', 'customerName', 'customerPhone', 'address', 'district',
+          'lat', 'lng', 'packageCount', 'estimatedWeightKg', 'status',
+          'assignedCourierId', 'assignedCourierName', 'createdById', 'createdByName',
+          'reassignmentCount', 'dateKey', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ticketCode', 'customerName', 'customerPhone', 'address', 'district',
+          'lat', 'lng', 'packageCount', 'estimatedWeightKg', 'notes', 'rawWhatsappText',
+          'status', 'assignedCourierId', 'assignedCourierName', 'createdById', 'createdByName',
+          'proofPhotoUrl', 'proofNote', 'failureReason', 'areaMismatchNote',
+          'reassignmentCount', 'dateKey', 'assignedAt', 'pickedUpAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ticketCode is string && data.ticketCode.size() >= 10 && data.ticketCode.size() <= 32 && data.ticketCode.matches('^SLG-[0-9]{8}-[0-9]{3,4}$')
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
+        && data.customerPhone is string && data.customerPhone.size() >= 8 && data.customerPhone.size() <= 24 && data.customerPhone.matches('^[0-9+\\-\\s]{8,24}$')
+        && data.address is string && data.address.size() >= 5 && data.address.size() <= 300
+        && data.district is string && isValidDistrict(data.district)
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.packageCount is number && data.packageCount >= 1 && data.packageCount <= 9999
+        && data.estimatedWeightKg is number && data.estimatedWeightKg >= 0 && data.estimatedWeightKg <= 50000
+        && (!data.keys().hasAny(['notes']) || (data.notes is string && data.notes.size() <= 400))
+        && (!data.keys().hasAny(['rawWhatsappText']) || (data.rawWhatsappText is string && data.rawWhatsappText.size() <= 1200))
+        && data.status is string && isValidPickupStatus(data.status)
+        && data.assignedCourierId is string && data.assignedCourierId.size() <= 128
+        && data.assignedCourierName is string && data.assignedCourierName.size() <= 80
+        && data.createdById is string && isValidId(data.createdById)
+        && data.createdByName is string && data.createdByName.size() <= 80
+        && (!data.keys().hasAny(['proofPhotoUrl']) || (data.proofPhotoUrl is string && data.proofPhotoUrl.size() <= 500))
+        && (!data.keys().hasAny(['proofNote']) || (data.proofNote is string && data.proofNote.size() <= 400))
+        && (!data.keys().hasAny(['failureReason']) || (data.failureReason is string && data.failureReason.size() <= 200))
+        && (!data.keys().hasAny(['areaMismatchNote']) || (data.areaMismatchNote is string && data.areaMismatchNote.size() <= 200))
+        && data.reassignmentCount is number && data.reassignmentCount >= 0 && data.reassignmentCount <= 100
+        && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && (!data.keys().hasAny(['assignedAt']) || data.assignedAt is timestamp)
+        && (!data.keys().hasAny(['pickedUpAt']) || data.pickedUpAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPickupLog(data) {
+      return data.keys().hasAll(['action', 'actorId', 'actorName', 'actorRole', 'note', 'timestamp'])
+        && data.keys().hasOnly(['action', 'actorId', 'actorName', 'actorRole', 'fromCourierName', 'toCourierName', 'note', 'timestamp'])
+        && data.action in ['created', 'assigned', 'status_changed', 'area_mismatch', 'reassigned', 'completed', 'failed']
+        && data.actorId is string && isValidId(data.actorId)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80
+        && data.actorRole is string && isValidRole(data.actorRole)
+        && (!data.keys().hasAny(['fromCourierName']) || (data.fromCourierName is string && data.fromCourierName.size() <= 80))
+        && (!data.keys().hasAny(['toCourierName']) || (data.toCourierName is string && data.toCourierName.size() <= 80))
+        && data.note is string && data.note.size() <= 400
+        && data.timestamp is timestamp;
+    }
+
+    function isValidCourierLocation(data) {
+      return data.keys().hasAll(['courierId', 'courierName', 'lat', 'lng', 'isSharing', 'updatedAt'])
+        && data.keys().hasOnly(['courierId', 'courierName', 'zone', 'lat', 'lng', 'accuracy', 'isSharing', 'activePickupId', 'updatedAt'])
+        && data.courierId is string && isValidId(data.courierId)
+        && data.courierName is string && data.courierName.size() >= 1 && data.courierName.size() <= 80
+        && (!data.keys().hasAny(['zone']) || (data.zone is string && isValidZone(data.zone)))
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && (!data.keys().hasAny(['accuracy']) || (data.accuracy is number && data.accuracy >= 0))
+        && data.isSharing is bool
+        && (!data.keys().hasAny(['activePickupId']) || (data.activePickupId is string && data.activePickupId.size() <= 128))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['targetUserId', 'title', 'message', 'type', 'pickupId', 'ticketCode', 'isRead', 'createdById', 'createdAt'])
+        && data.keys().hasOnly(['targetUserId', 'title', 'message', 'type', 'pickupId', 'ticketCode', 'isRead', 'createdById', 'createdAt'])
+        && data.targetUserId is string && data.targetUserId.size() >= 1 && data.targetUserId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 320
+        && data.type in ['new_pickup', 'reassigned', 'area_mismatch', 'completed', 'failed']
+        && data.pickupId is string && isValidId(data.pickupId)
+        && data.ticketCode is string && data.ticketCode.size() >= 1 && data.ticketCode.size() <= 32
+        && data.isRead is bool
+        && data.createdById is string && isValidId(data.createdById)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPickupProof(data) {
+      return data.keys().hasAll(['pickupId', 'ticketCode', 'uploadedById', 'dataUrl', 'createdAt'])
+        && data.keys().hasOnly(['pickupId', 'ticketCode', 'uploadedById', 'dataUrl', 'createdAt'])
+        && data.pickupId is string && isValidId(data.pickupId)
+        && data.ticketCode is string && data.ticketCode.size() >= 10 && data.ticketCode.size() <= 32
+        && data.uploadedById is string && isValidId(data.uploadedById)
+        && data.dataUrl is string && data.dataUrl.size() >= 30 && data.dataUrl.size() <= 350000
+        && data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,.*')
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /staff_accounts/{accountId} {
+      allow get: if isVerified() && isValidId(accountId) && (isDispatcherOrManager() || existing().email == request.auth.token.email.lower());
+      allow list: if isVerified() && (isDispatcherOrManager() || existing().email == request.auth.token.email.lower());
+      allow create: if isVerified() && isValidId(accountId) && isValidStaffAccount(incoming())
+        && isSuperadmin()
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(accountId) && isValidStaffAccount(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperadmin() ||
+          (
+            existing().email == request.auth.token.email.lower()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt'])
+            && incoming().linkedUid == request.auth.uid
+          )
+        );
+      allow delete: if isVerified() && isValidId(accountId) && isSuperadmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isDispatcherOrManager());
+      allow list: if isVerified() && (isDispatcherOrManager() || existing().uid == request.auth.uid);
+      allow create: if isVerified() && isValidId(userId) && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedSuperadmin() && request.auth.uid == userId && incoming().uid == request.auth.uid && incoming().role == 'superadmin') ||
+          (
+            request.auth.uid == userId
+            && incoming().uid == request.auth.uid
+            && incoming().keys().hasAny(['inviteId'])
+            && isValidId(incoming().inviteId)
+            && exists(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId))
+            && get(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId)).data.email == request.auth.token.email.lower()
+            && get(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId)).data.isActive == true
+            && incoming().role == get(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId)).data.role
+            && incoming().isActive == true
+          )
+        );
+      allow update: if isVerified() && isValidId(userId) && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperadmin() ||
+          (
+            request.auth.uid == userId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'vehicleInfo', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(userId) && isSuperadmin();
+    }
+
+    match /pickups/{pickupId} {
+      allow get: if isVerified() && isValidId(pickupId) && (isDispatcherOrManager() || (isCourier() && isAssignedCourier(existing().assignedCourierId)));
+      allow list: if isVerified() && (isDispatcherOrManager() || (isCourier() && isAssignedCourier(existing().assignedCourierId)));
+      allow create: if isVerified() && isValidId(pickupId) && isValidPickup(incoming())
+        && isDispatcher()
+        && incoming().createdById == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(pickupId) && isValidPickup(incoming())
+        && incoming().createdById == existing().createdById
+        && incoming().createdAt == existing().createdAt
+        && incoming().ticketCode == existing().ticketCode
+        && incoming().updatedAt == request.time
+        && (
+          isAdminOrSuper() ||
+          (
+            isDispatcher()
+            && existing().status != 'picked_up'
+            && existing().status != 'failed'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'assignedCourierId', 'assignedCourierName', 'reassignmentCount',
+              'assignedAt', 'areaMismatchNote', 'notes', 'district', 'address',
+              'lat', 'lng', 'packageCount', 'estimatedWeightKg', 'updatedAt'
+            ])
+          ) ||
+          (
+            isCourier()
+            && isAssignedCourier(existing().assignedCourierId)
+            && existing().status != 'picked_up'
+            && existing().status != 'failed'
+            && (
+              (
+                incoming().status in ['on_the_way', 'arrived']
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              ) ||
+              (
+                incoming().status == 'reassigned_needed'
+                && incoming().areaMismatchNote is string && incoming().areaMismatchNote.size() >= 3
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'areaMismatchNote', 'updatedAt'])
+              ) ||
+              (
+                incoming().status == 'picked_up'
+                && incoming().proofPhotoUrl is string && incoming().proofPhotoUrl.size() >= 5
+                && incoming().keys().hasAny(['pickedUpAt']) && incoming().pickedUpAt == request.time
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'proofPhotoUrl', 'proofNote', 'pickedUpAt', 'updatedAt'])
+              ) ||
+              (
+                incoming().status == 'failed'
+                && incoming().proofPhotoUrl is string && incoming().proofPhotoUrl.size() >= 5
+                && incoming().failureReason is string && incoming().failureReason.size() >= 3
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'proofPhotoUrl', 'proofNote', 'failureReason', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if isVerified() && isValidId(pickupId) && isAdminOrSuper();
+
+      match /logs/{logId} {
+        allow get, list: if isVerified() && isValidId(pickupId) && (
+          isDispatcherOrManager() ||
+          (isCourier() && isAssignedCourier(get(/databases/$(database)/documents/pickups/$(pickupId)).data.assignedCourierId))
+        );
+        allow create: if isVerified() && isValidId(pickupId) && isValidId(logId) && isValidPickupLog(incoming())
+          && incoming().actorId == request.auth.uid
+          && incoming().timestamp == request.time
+          && (
+            isDispatcher() ||
+            (isCourier() && isAssignedCourier(get(/databases/$(database)/documents/pickups/$(pickupId)).data.assignedCourierId))
+          );
+        allow update, delete: if false;
+      }
+    }
+
+    match /courier_locations/{courierId} {
+      allow get: if isVerified() && isValidId(courierId) && (isDispatcherOrManager() || request.auth.uid == courierId);
+      allow list: if isVerified() && (isDispatcherOrManager() || existing().courierId == request.auth.uid);
+      allow create, update: if isVerified() && isValidId(courierId) && (isActiveStaff() || isBootstrappedSuperadmin())
+        && request.auth.uid == courierId
+        && isValidCourierLocation(incoming())
+        && incoming().courierId == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerified() && isValidId(courierId) && isAdminOrSuper();
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isVerified() && isValidId(notificationId) && (
+        isNotificationRecipient(existing().targetUserId) ||
+        (isDispatcher() && existing().targetUserId == 'role:cs_admin')
+      );
+      allow list: if isVerified() && (
+        isNotificationRecipient(existing().targetUserId) ||
+        (isDispatcher() && existing().targetUserId == 'role:cs_admin')
+      );
+      allow create: if isVerified() && isValidId(notificationId) && (isActiveStaff() || isBootstrappedSuperadmin())
+        && isValidNotification(incoming())
+        && incoming().createdById == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isVerified() && isValidId(notificationId) && isValidNotification(incoming())
+        && incoming().createdById == existing().createdById
+        && incoming().createdAt == existing().createdAt
+        && incoming().targetUserId == existing().targetUserId
+        && (
+          isNotificationRecipient(existing().targetUserId) ||
+          (isDispatcher() && existing().targetUserId == 'role:cs_admin')
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isVerified() && isValidId(notificationId) && (
+        isNotificationRecipient(existing().targetUserId) || isAdminOrSuper()
+      );
+    }
+
+    match /pickup_proofs/{proofId} {
+      allow get: if isVerified() && isValidId(proofId) && (
+        isDispatcherOrManager() ||
+        (
+          isCourier() &&
+          exists(/databases/$(database)/documents/pickups/$(existing().pickupId)) &&
+          isAssignedCourier(get(/databases/$(database)/documents/pickups/$(existing().pickupId)).data.assignedCourierId)
+        )
+      );
+      allow list: if false;
+      allow create: if isVerified() && isValidId(proofId) && isValidPickupProof(incoming())
+        && incoming().uploadedById == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/pickups/$(incoming().pickupId))
+        && (
+          isAdminOrSuper() ||
+          (
+            isCourier() &&
+            isAssignedCourier(get(/databases/$(database)/documents/pickups/$(incoming().pickupId)).data.assignedCourierId)
+          )
+        );
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(proofId) && isAdminOrSuper();
+    }
+  }
+}

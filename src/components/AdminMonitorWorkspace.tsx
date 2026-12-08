@@ -1,0 +1,490 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowRightLeft,
+  Camera,
+  Download,
+  FileText,
+  Printer,
+  Search,
+} from 'lucide-react';
+import { getTodayDateKey } from '../services/firestoreService';
+import {
+  CourierLocation,
+  PickupRequest,
+  SALATIGA_DISTRICTS,
+  STATUS_META,
+  SalatigaDistrict,
+  StaffAccount,
+} from '../types';
+import { ProofImage } from './ProofImage';
+
+interface AdminMonitorWorkspaceProps {
+  pickups: PickupRequest[];
+  couriers: StaffAccount[];
+  courierLocations: CourierLocation[];
+  onSelectPickup: (pickup: PickupRequest) => void;
+  onRequestReassign: (pickup: PickupRequest) => void;
+}
+
+export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
+  pickups,
+  couriers,
+  courierLocations,
+  onSelectPickup,
+  onRequestReassign,
+}) => {
+  const [viewMode, setViewMode] = useState<'performance' | 'history' | 'proofs'>('performance');
+  const [dateFilter, setDateFilter] = useState<string>(getTodayDateKey());
+  const [showAllDates, setShowAllDates] = useState(true);
+  const [districtFilter, setDistrictFilter] = useState<'all' | SalatigaDistrict>('all');
+  const [courierFilter, setCourierFilter] = useState<string>('all');
+  const [search, setSearch] = useState('');
+
+  const filteredPickups = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return pickups.filter((p) => {
+      if (!showAllDates && dateFilter && p.dateKey !== dateFilter) return false;
+      if (districtFilter !== 'all' && p.district !== districtFilter) return false;
+      if (courierFilter !== 'all' && p.assignedCourierId !== courierFilter) return false;
+      if (!q) return true;
+      return (
+        p.ticketCode.toLowerCase().includes(q) ||
+        p.customerName.toLowerCase().includes(q) ||
+        p.address.toLowerCase().includes(q) ||
+        p.assignedCourierName.toLowerCase().includes(q)
+      );
+    });
+  }, [pickups, showAllDates, dateFilter, districtFilter, courierFilter, search]);
+
+  const courierMetrics = useMemo(() => {
+    const activeCourierList = couriers.filter((c) => c.role === 'kurir');
+    return activeCourierList.map((c) => {
+      const cId = c.linkedUid || c.id;
+      const tasks = filteredPickups.filter(
+        (p) => p.assignedCourierId === cId || p.assignedCourierId === c.id
+      );
+      const completed = tasks.filter((t) => t.status === 'picked_up');
+      const failed = tasks.filter((t) => t.status === 'failed');
+      const mismatch = tasks.filter((t) => t.status === 'reassigned_needed');
+      const active = tasks.filter(
+        (t) =>
+          t.status === 'assigned' ||
+          t.status === 'on_the_way' ||
+          t.status === 'arrived' ||
+          t.status === 'pending'
+      );
+
+      let avgMinutes = 0;
+      const durations = completed
+        .map((t) => {
+          const start = t.assignedAt || t.createdAt;
+          const end = t.pickedUpAt;
+          if (!start || !end) return null;
+          return Math.max(1, Math.round((end.getTime() - start.getTime()) / 60000));
+        })
+        .filter((v): v is number => v !== null);
+
+      if (durations.length > 0) {
+        avgMinutes = Math.round(durations.reduce((a, b) => a + b, 0) / durations.length);
+      }
+
+      const terminalTotal = completed.length + failed.length;
+      const successRate =
+        terminalTotal > 0 ? Math.round((completed.length / terminalTotal) * 100) : 0;
+
+      const loc = courierLocations.find(
+        (l) => l.courierId === cId || l.courierName === c.displayName
+      );
+
+      return {
+        courier: c,
+        cId,
+        total: tasks.length,
+        active: active.length,
+        completed: completed.length,
+        failed: failed.length,
+        mismatch: mismatch.length,
+        successRate,
+        avgMinutes,
+        gpsLive: Boolean(loc?.isSharing),
+      };
+    });
+  }, [couriers, filteredPickups, courierLocations]);
+
+  const proofPickups = useMemo(
+    () => filteredPickups.filter((p) => Boolean(p.proofPhotoUrl)),
+    [filteredPickups]
+  );
+
+  const handleExportCsv = () => {
+    const headers = [
+      'Tanggal',
+      'Kode Tiket',
+      'Pelanggan',
+      'No WA',
+      'Kecamatan',
+      'Alamat',
+      'Koli',
+      'Berat (kg)',
+      'Status',
+      'Kurir',
+      'Alih Area',
+      'Alasan Gagal',
+      'Bukti Foto',
+    ];
+    const rows = filteredPickups.map((p) => [
+      p.dateKey,
+      p.ticketCode,
+      p.customerName,
+      p.customerPhone,
+      p.district,
+      p.address,
+      String(p.packageCount),
+      String(p.estimatedWeightKg),
+      STATUS_META[p.status].label,
+      p.assignedCourierName,
+      String(p.reassignmentCount),
+      p.failureReason || '',
+      p.proofPhotoUrl
+        ? p.proofPhotoUrl.startsWith('fsproof://')
+          ? 'Tersedia di Aplikasi'
+          : p.proofPhotoUrl
+        : '',
+    ]);
+
+    const csv = [headers, ...rows]
+      .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `laporan-pickup-jne-salatiga-${showAllDates ? 'semua' : dateFilter}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Toolbar & Filters */}
+      <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          {(
+            [
+              { id: 'performance', label: 'Kinerja Kurir' },
+              { id: 'history', label: `Laporan Harian (${filteredPickups.length})` },
+              { id: 'proofs', label: `Galeri Bukti Foto (${proofPickups.length})` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setViewMode(tab.id)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                viewMode === tab.id
+                  ? 'bg-white text-[#0B2265] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 px-2">
+            <input
+              type="checkbox"
+              checked={showAllDates}
+              onChange={(e) => setShowAllDates(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            Semua Tanggal
+          </label>
+          {!showAllDates && (
+            <input
+              type="date"
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value)}
+              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-mono tabular-nums"
+            />
+          )}
+          <select
+            value={districtFilter}
+            onChange={(e) => setDistrictFilter(e.target.value as 'all' | SalatigaDistrict)}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+          >
+            <option value="all">Semua Kecamatan</option>
+            {(Object.keys(SALATIGA_DISTRICTS) as SalatigaDistrict[]).map((d) => (
+              <option key={d} value={d}>
+                Kec. {d}
+              </option>
+            ))}
+          </select>
+          <select
+            value={courierFilter}
+            onChange={(e) => setCourierFilter(e.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+          >
+            <option value="all">Semua Kurir</option>
+            {couriers
+              .filter((c) => c.role === 'kurir')
+              .map((c) => (
+                <option key={c.id} value={c.linkedUid || c.id}>
+                  {c.displayName}
+                </option>
+              ))}
+          </select>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B2265] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#071747] whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Unduh CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            Cetak
+          </button>
+        </div>
+      </div>
+
+      {/* VIEW 1: Courier Performance */}
+      {viewMode === 'performance' && (
+        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Monitoring Kinerja Komprehensif Kurir Salatiga
+              </h2>
+              <p className="text-xs text-slate-500">
+                Rasio penyelesaian, kecepatan SLA, gagal pickup, dan status siaran GPS
+              </p>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
+                  <th className="py-3 px-4">Nama Kurir</th>
+                  <th className="py-3 px-4 text-right">Total Tugas</th>
+                  <th className="py-3 px-4 text-right">Aktif</th>
+                  <th className="py-3 px-4 text-right">Selesai</th>
+                  <th className="py-3 px-4 text-right">Gagal</th>
+                  <th className="py-3 px-4 text-right">Alih Area</th>
+                  <th className="py-3 px-4 text-right">Sukses %</th>
+                  <th className="py-3 px-4 text-right">Rata-rata SLA</th>
+                  <th className="py-3 px-4">Status GPS</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {courierMetrics.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-8 text-center text-slate-500">
+                      Belum ada kurir terdaftar di sistem.
+                    </td>
+                  </tr>
+                ) : (
+                  courierMetrics.map((m) => (
+                    <tr key={m.courier.id} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-4 font-semibold text-slate-900">
+                        <div>{m.courier.displayName}</div>
+                        <div className="text-[11px] font-normal text-slate-400">
+                          {m.courier.vehicleInfo || m.courier.phone}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
+                        {m.total}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-blue-700">
+                        {m.active}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-emerald-700">
+                        {m.completed}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-red-700">
+                        {m.failed}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-orange-700">
+                        {m.mismatch}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
+                        {m.successRate}%
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-600">
+                        {m.avgMinutes > 0 ? `${m.avgMinutes} mnt` : '-'}
+                      </td>
+                      <td className="py-3 px-4">
+                        <span
+                          className={`text-xs font-semibold ${
+                            m.gpsLive ? 'text-emerald-700' : 'text-slate-400'
+                          }`}
+                        >
+                          {m.gpsLive ? 'Live Aktif' : 'Offline'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* VIEW 2: Daily History & Report */}
+      {viewMode === 'history' && (
+        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <FileText className="w-4 h-4 text-[#0B2265]" />
+              <h2 className="text-sm font-bold text-slate-900">
+                Histori Penjemputan & Laporan Harian
+              </h2>
+            </div>
+            <div className="relative print:hidden">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Cari kode tiket atau pelanggan..."
+                className="rounded-lg border border-slate-200 pl-8 pr-3 py-1.5 text-xs w-56 focus:border-[#0B2265] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
+                  <th className="py-3 px-4">Tiket & Tanggal</th>
+                  <th className="py-3 px-4">Pelanggan</th>
+                  <th className="py-3 px-4">Area</th>
+                  <th className="py-3 px-4">Kurir</th>
+                  <th className="py-3 px-4 text-right">Koli / Kg</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right print:hidden">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {filteredPickups.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-8 text-center text-slate-500">
+                      Tidak ada catatan penjemputan sesuai filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredPickups.map((p) => {
+                    const meta = STATUS_META[p.status];
+                    const canReassign = p.status !== 'picked_up' && p.status !== 'failed';
+                    return (
+                      <tr key={p.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4 font-mono tabular-nums">
+                          <div className="font-semibold text-slate-900">{p.ticketCode}</div>
+                          <div className="text-[11px] text-slate-400">{p.dateKey}</div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-semibold text-slate-900">{p.customerName}</div>
+                          <div className="text-[11px] text-slate-500 max-w-xs truncate">
+                            {p.address}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-slate-700">Kec. {p.district}</td>
+                        <td className="py-3 px-4 text-slate-800">{p.assignedCourierName}</td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
+                          {p.packageCount} / {p.estimatedWeightKg} kg
+                        </td>
+                        <td className="py-3 px-4">
+                          <span className={`font-semibold ${meta.textClass}`}>{meta.label}</span>
+                        </td>
+                        <td className="py-3 px-4 text-right print:hidden">
+                          <div className="inline-flex items-center gap-1.5">
+                            {canReassign && (
+                              <button
+                                type="button"
+                                onClick={() => onRequestReassign(p)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                              >
+                                <ArrowRightLeft className="w-3 h-3" />
+                                Alih
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onSelectPickup(p)}
+                              className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
+                            >
+                              Detail
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* VIEW 3: Photo Proof Audit Gallery */}
+      {viewMode === 'proofs' && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {proofPickups.length === 0 ? (
+            <div className="sm:col-span-2 lg:col-span-3 rounded-xl border border-slate-200 bg-white p-10 text-center">
+              <Camera className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+              <p className="text-sm font-semibold text-slate-700">
+                Belum ada foto bukti pickup yang diunggah
+              </p>
+            </div>
+          ) : (
+            proofPickups.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => onSelectPickup(p)}
+                className="text-left rounded-xl border border-slate-200 bg-white overflow-hidden hover:border-[#0B2265] transition-colors"
+              >
+                <div className="h-44 bg-slate-100 overflow-hidden">
+                  <ProofImage
+                    src={p.proofPhotoUrl}
+                    alt={p.ticketCode}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="p-4 space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                      {p.ticketCode}
+                    </span>
+                    <span className={`font-semibold ${STATUS_META[p.status].textClass}`}>
+                      {STATUS_META[p.status].label}
+                    </span>
+                  </div>
+                  <div className="text-sm font-bold text-slate-900 truncate">{p.customerName}</div>
+                  <div className="text-xs text-slate-500">
+                    Kurir: {p.assignedCourierName} · Kec. {p.district}
+                  </div>
+                  {p.failureReason && (
+                    <div className="text-xs text-[#E31E24] font-medium truncate">
+                      {p.failureReason}
+                    </div>
+                  )}
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

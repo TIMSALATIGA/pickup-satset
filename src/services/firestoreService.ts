@@ -1,0 +1,813 @@
+import { User } from 'firebase/auth';
+import {
+  Timestamp,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { OperationType, db, handleFirestoreError } from '../firebase';
+import {
+  BOOTSTRAPPED_SUPERADMIN_EMAIL,
+  CourierLocation,
+  FIELD_LIMITS,
+  FIELD_PATTERNS,
+  NotificationItem,
+  NotificationType,
+  PickupLog,
+  PickupLogAction,
+  PickupRequest,
+  PickupStatus,
+  SALATIGA_DISTRICTS,
+  SalatigaDistrict,
+  StaffAccount,
+  UserProfile,
+  UserRole,
+} from '../types';
+
+function toDate(val: unknown): Date | null {
+  if (!val) return null;
+  if (val instanceof Timestamp) return val.toDate();
+  if (val instanceof Date) return val;
+  return null;
+}
+
+export function getTodayDateKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function generateTicketCode(): string {
+  const now = new Date();
+  const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  const seq = String(Math.floor(100 + Math.random() * 900));
+  return `SLG-${ymd}-${seq}`;
+}
+
+export function makeSafeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+export function mapStaffAccount(id: string, data: Record<string, unknown>): StaffAccount {
+  return {
+    id,
+    email: String(data.email || ''),
+    displayName: String(data.displayName || ''),
+    phone: String(data.phone || ''),
+    role: (data.role as UserRole) || 'kurir',
+    vehicleInfo: data.vehicleInfo ? String(data.vehicleInfo) : undefined,
+    isActive: Boolean(data.isActive),
+    linkedUid: data.linkedUid ? String(data.linkedUid) : undefined,
+    createdByUid: String(data.createdByUid || ''),
+    createdAt: toDate(data.createdAt),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export function mapUserProfile(id: string, data: Record<string, unknown>): UserProfile {
+  return {
+    uid: String(data.uid || id),
+    inviteId: data.inviteId ? String(data.inviteId) : undefined,
+    email: String(data.email || ''),
+    displayName: String(data.displayName || ''),
+    phone: String(data.phone || ''),
+    role: (data.role as UserRole) || 'kurir',
+    vehicleInfo: data.vehicleInfo ? String(data.vehicleInfo) : undefined,
+    isActive: Boolean(data.isActive),
+    createdAt: toDate(data.createdAt),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export function mapPickup(id: string, data: Record<string, unknown>): PickupRequest {
+  return {
+    id,
+    ticketCode: String(data.ticketCode || ''),
+    customerName: String(data.customerName || ''),
+    customerPhone: String(data.customerPhone || ''),
+    address: String(data.address || ''),
+    district: (data.district as SalatigaDistrict) || 'Sidorejo',
+    lat: Number(data.lat ?? SALATIGA_DISTRICTS.Sidorejo.lat),
+    lng: Number(data.lng ?? SALATIGA_DISTRICTS.Sidorejo.lng),
+    packageCount: Number(data.packageCount ?? 1),
+    estimatedWeightKg: Number(data.estimatedWeightKg ?? 1),
+    notes: data.notes ? String(data.notes) : undefined,
+    rawWhatsappText: data.rawWhatsappText ? String(data.rawWhatsappText) : undefined,
+    status: (data.status as PickupStatus) || 'assigned',
+    assignedCourierId: String(data.assignedCourierId || ''),
+    assignedCourierName: String(data.assignedCourierName || ''),
+    createdById: String(data.createdById || ''),
+    createdByName: String(data.createdByName || ''),
+    proofPhotoUrl: data.proofPhotoUrl ? String(data.proofPhotoUrl) : undefined,
+    proofNote: data.proofNote ? String(data.proofNote) : undefined,
+    failureReason: data.failureReason ? String(data.failureReason) : undefined,
+    areaMismatchNote: data.areaMismatchNote ? String(data.areaMismatchNote) : undefined,
+    reassignmentCount: Number(data.reassignmentCount ?? 0),
+    dateKey: String(data.dateKey || getTodayDateKey()),
+    assignedAt: toDate(data.assignedAt),
+    pickedUpAt: toDate(data.pickedUpAt),
+    createdAt: toDate(data.createdAt),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export function mapPickupLog(id: string, data: Record<string, unknown>): PickupLog {
+  return {
+    id,
+    action: (data.action as PickupLogAction) || 'status_changed',
+    actorId: String(data.actorId || ''),
+    actorName: String(data.actorName || ''),
+    actorRole: (data.actorRole as UserRole) || 'cs',
+    fromCourierName: data.fromCourierName ? String(data.fromCourierName) : undefined,
+    toCourierName: data.toCourierName ? String(data.toCourierName) : undefined,
+    note: String(data.note || ''),
+    timestamp: toDate(data.timestamp),
+  };
+}
+
+export function mapCourierLocation(id: string, data: Record<string, unknown>): CourierLocation {
+  return {
+    courierId: String(data.courierId || id),
+    courierName: String(data.courierName || ''),
+    lat: Number(data.lat ?? SALATIGA_DISTRICTS.Sidorejo.lat),
+    lng: Number(data.lng ?? SALATIGA_DISTRICTS.Sidorejo.lng),
+    accuracy: typeof data.accuracy === 'number' ? data.accuracy : undefined,
+    isSharing: Boolean(data.isSharing),
+    activePickupId: data.activePickupId ? String(data.activePickupId) : undefined,
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export function mapNotification(id: string, data: Record<string, unknown>): NotificationItem {
+  return {
+    id,
+    targetUserId: String(data.targetUserId || ''),
+    title: String(data.title || ''),
+    message: String(data.message || ''),
+    type: (data.type as NotificationType) || 'new_pickup',
+    pickupId: String(data.pickupId || ''),
+    ticketCode: String(data.ticketCode || ''),
+    isRead: Boolean(data.isRead),
+    createdById: String(data.createdById || ''),
+    createdAt: toDate(data.createdAt),
+  };
+}
+
+export type AuthResolution =
+  | { status: 'ready'; profile: UserProfile }
+  | { status: 'uninvited'; email: string }
+  | { status: 'inactive'; email: string };
+
+export async function resolveOrCreateUserProfile(user: User): Promise<AuthResolution> {
+  const email = (user.email || '').toLowerCase().trim();
+  const userRef = doc(db, 'users', user.uid);
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(userRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `users/${user.uid}`);
+  }
+
+  if (existingSnap.exists()) {
+    const profile = mapUserProfile(existingSnap.id, existingSnap.data());
+    if (!profile.isActive) {
+      return { status: 'inactive', email };
+    }
+    return { status: 'ready', profile };
+  }
+
+  // Bootstrapped owner auto-provisions as Superadmin
+  if (email === BOOTSTRAPPED_SUPERADMIN_EMAIL) {
+    const profilePayload = {
+      uid: user.uid,
+      email,
+      displayName: (user.displayName || 'Superadmin JNE Salatiga').slice(0, FIELD_LIMITS.displayNameMax),
+      phone: '08112900001',
+      role: 'superadmin' as UserRole,
+      isActive: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      await setDoc(userRef, profilePayload);
+      const staffId = `stf_owner_${user.uid.slice(0, 12)}`;
+      const staffRef = doc(db, 'staff_accounts', staffId);
+      const staffSnap = await getDoc(staffRef);
+      if (!staffSnap.exists()) {
+        await setDoc(staffRef, {
+          email,
+          displayName: profilePayload.displayName,
+          phone: profilePayload.phone,
+          role: 'superadmin',
+          isActive: true,
+          linkedUid: user.uid,
+          createdByUid: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      const createdSnap = await getDoc(userRef);
+      return {
+        status: 'ready',
+        profile: mapUserProfile(createdSnap.id, createdSnap.data() || {}),
+      };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+    }
+  }
+
+  // Check staff_accounts invite allowlist
+  try {
+    const q = query(
+      collection(db, 'staff_accounts'),
+      where('email', '==', email),
+      limit(1)
+    );
+    const inviteSnaps = await getDocs(q);
+    if (inviteSnaps.empty) {
+      return { status: 'uninvited', email };
+    }
+
+    const inviteDoc = inviteSnaps.docs[0];
+    const invite = mapStaffAccount(inviteDoc.id, inviteDoc.data());
+    if (!invite.isActive) {
+      return { status: 'inactive', email };
+    }
+
+    const batch = writeBatch(db);
+    batch.set(userRef, {
+      uid: user.uid,
+      inviteId: invite.id,
+      email,
+      displayName: invite.displayName.slice(0, FIELD_LIMITS.displayNameMax),
+      phone: invite.phone.slice(0, FIELD_LIMITS.phoneMax),
+      role: invite.role,
+      ...(invite.vehicleInfo ? { vehicleInfo: invite.vehicleInfo } : {}),
+      isActive: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'staff_accounts', invite.id), {
+      linkedUid: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+
+    const createdSnap = await getDoc(userRef);
+    return {
+      status: 'ready',
+      profile: mapUserProfile(createdSnap.id, createdSnap.data() || {}),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+  }
+}
+
+export async function createStaffAccount(
+  actorUid: string,
+  input: {
+    email: string;
+    displayName: string;
+    phone: string;
+    role: UserRole;
+    vehicleInfo?: string;
+  }
+): Promise<string> {
+  const email = input.email.trim().toLowerCase().slice(0, FIELD_LIMITS.emailMax);
+  const displayName = input.displayName.trim().slice(0, FIELD_LIMITS.displayNameMax);
+  const phone = input.phone.trim().slice(0, FIELD_LIMITS.phoneMax);
+  const vehicleInfo = (input.vehicleInfo || '').trim().slice(0, FIELD_LIMITS.vehicleInfoMax);
+
+  if (!FIELD_PATTERNS.email.test(email)) {
+    throw new Error('Format email Google tidak valid.');
+  }
+  if (displayName.length < 2) {
+    throw new Error('Nama lengkap minimal 2 karakter.');
+  }
+  if (!FIELD_PATTERNS.phone.test(phone)) {
+    throw new Error('Format nomor HP/WA tidak valid (8–24 digit).');
+  }
+
+  const accountId = makeSafeId('stf');
+  try {
+    await setDoc(doc(db, 'staff_accounts', accountId), {
+      email,
+      displayName,
+      phone,
+      role: input.role,
+      ...(vehicleInfo ? { vehicleInfo } : {}),
+      isActive: true,
+      createdByUid: actorUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return accountId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `staff_accounts/${accountId}`);
+  }
+}
+
+export async function updateStaffAccount(
+  account: StaffAccount,
+  updates: {
+    displayName: string;
+    phone: string;
+    role: UserRole;
+    vehicleInfo?: string;
+    isActive: boolean;
+  }
+): Promise<void> {
+  const displayName = updates.displayName.trim().slice(0, FIELD_LIMITS.displayNameMax);
+  const phone = updates.phone.trim().slice(0, FIELD_LIMITS.phoneMax);
+  const vehicleInfo = (updates.vehicleInfo || '').trim().slice(0, FIELD_LIMITS.vehicleInfoMax);
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'staff_accounts', account.id), {
+    displayName,
+    phone,
+    role: updates.role,
+    vehicleInfo,
+    isActive: updates.isActive,
+    updatedAt: serverTimestamp(),
+  });
+
+  if (account.linkedUid) {
+    batch.update(doc(db, 'users', account.linkedUid), {
+      displayName,
+      phone,
+      role: updates.role,
+      vehicleInfo,
+      isActive: updates.isActive,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `staff_accounts/${account.id}`);
+  }
+}
+
+export async function removeStaffAccount(account: StaffAccount): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'staff_accounts', account.id));
+    if (account.linkedUid) {
+      await deleteDoc(doc(db, 'users', account.linkedUid));
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `staff_accounts/${account.id}`);
+  }
+}
+
+export async function createPickupRequest(
+  actor: UserProfile,
+  input: {
+    customerName: string;
+    customerPhone: string;
+    address: string;
+    district: SalatigaDistrict;
+    lat: number;
+    lng: number;
+    packageCount: number;
+    estimatedWeightKg: number;
+    notes?: string;
+    rawWhatsappText?: string;
+    assignedCourierId: string;
+    assignedCourierName: string;
+  }
+): Promise<{ pickupId: string; ticketCode: string }> {
+  const customerName = input.customerName.trim().slice(0, FIELD_LIMITS.customerNameMax);
+  const customerPhone = input.customerPhone.trim().slice(0, FIELD_LIMITS.phoneMax);
+  const address = input.address.trim().slice(0, FIELD_LIMITS.addressMax);
+  const notes = (input.notes || '').trim().slice(0, FIELD_LIMITS.notesMax);
+  const rawWhatsappText = (input.rawWhatsappText || '').trim().slice(0, FIELD_LIMITS.rawWhatsappMax);
+
+  if (customerName.length < 2) throw new Error('Nama pelanggan minimal 2 karakter.');
+  if (!FIELD_PATTERNS.phone.test(customerPhone)) {
+    throw new Error('Nomor WA pelanggan tidak valid (minimal 8 digit).');
+  }
+  if (address.length < 5) throw new Error('Alamat pickup minimal 5 karakter.');
+  if (!input.assignedCourierId) throw new Error('Pilih kurir yang akan ditugaskan.');
+
+  const pickupId = makeSafeId('pck');
+  const ticketCode = generateTicketCode();
+  const logId = makeSafeId('log');
+  const notifId = makeSafeId('ntf');
+  const dateKey = getTodayDateKey();
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'pickups', pickupId), {
+    ticketCode,
+    customerName,
+    customerPhone,
+    address,
+    district: input.district,
+    lat: Number(input.lat),
+    lng: Number(input.lng),
+    packageCount: Math.max(1, Math.min(9999, Math.round(input.packageCount || 1))),
+    estimatedWeightKg: Math.max(0, Math.min(50000, Number(input.estimatedWeightKg || 1))),
+    ...(notes ? { notes } : {}),
+    ...(rawWhatsappText ? { rawWhatsappText } : {}),
+    status: 'assigned' as PickupStatus,
+    assignedCourierId: input.assignedCourierId,
+    assignedCourierName: input.assignedCourierName.slice(0, FIELD_LIMITS.displayNameMax),
+    createdById: actor.uid,
+    createdByName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
+    reassignmentCount: 0,
+    dateKey,
+    assignedAt: serverTimestamp(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'pickups', pickupId, 'logs', logId), {
+    action: 'created' as PickupLogAction,
+    actorId: actor.uid,
+    actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
+    actorRole: actor.role,
+    toCourierName: input.assignedCourierName.slice(0, FIELD_LIMITS.displayNameMax),
+    note: `Tiket pickup dibuat dari konfirmasi WA dan ditugaskan ke ${input.assignedCourierName} (Area ${input.district}).`,
+    timestamp: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'notifications', notifId), {
+    targetUserId: input.assignedCourierId,
+    title: `Pickup Baru · ${ticketCode}`,
+    message: `${customerName} (${input.district}) — ${input.packageCount} koli. Segera proses penjemputan.`,
+    type: 'new_pickup' as NotificationType,
+    pickupId,
+    ticketCode,
+    isRead: false,
+    createdById: actor.uid,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return { pickupId, ticketCode };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `pickups/${pickupId}`);
+  }
+}
+
+export async function reassignPickupCourier(
+  actor: UserProfile,
+  pickup: PickupRequest,
+  newCourierId: string,
+  newCourierName: string,
+  note?: string
+): Promise<void> {
+  const cleanNote = (note || '').trim().slice(0, FIELD_LIMITS.notesMax);
+  const logId = makeSafeId('log');
+  const notifNewId = makeSafeId('ntf');
+  const batch = writeBatch(db);
+
+  batch.update(doc(db, 'pickups', pickup.id), {
+    status: 'assigned' as PickupStatus,
+    assignedCourierId: newCourierId,
+    assignedCourierName: newCourierName.slice(0, FIELD_LIMITS.displayNameMax),
+    reassignmentCount: (pickup.reassignmentCount || 0) + 1,
+    assignedAt: serverTimestamp(),
+    areaMismatchNote: '',
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
+    action: 'reassigned' as PickupLogAction,
+    actorId: actor.uid,
+    actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
+    actorRole: actor.role,
+    fromCourierName: pickup.assignedCourierName.slice(0, FIELD_LIMITS.displayNameMax),
+    toCourierName: newCourierName.slice(0, FIELD_LIMITS.displayNameMax),
+    note:
+      cleanNote ||
+      `Penugasan ulang dari ${pickup.assignedCourierName} ke ${newCourierName}.`,
+    timestamp: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'notifications', notifNewId), {
+    targetUserId: newCourierId,
+    title: `Penugasan Ulang · ${pickup.ticketCode}`,
+    message: `Tugas dialihkan kepada Anda: ${pickup.customerName} (${pickup.district}).`,
+    type: 'reassigned' as NotificationType,
+    pickupId: pickup.id,
+    ticketCode: pickup.ticketCode,
+    isRead: false,
+    createdById: actor.uid,
+    createdAt: serverTimestamp(),
+  });
+
+  if (pickup.assignedCourierId && pickup.assignedCourierId !== newCourierId) {
+    const notifOldId = makeSafeId('ntf');
+    batch.set(doc(db, 'notifications', notifOldId), {
+      targetUserId: pickup.assignedCourierId,
+      title: `Tugas Dialihkan · ${pickup.ticketCode}`,
+      message: `Pickup ${pickup.customerName} telah dialihkan ke ${newCourierName}.`,
+      type: 'reassigned' as NotificationType,
+      pickupId: pickup.id,
+      ticketCode: pickup.ticketCode,
+      isRead: false,
+      createdById: actor.uid,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `pickups/${pickup.id}`);
+  }
+}
+
+export async function updateCourierPickupStatus(
+  actor: UserProfile,
+  pickup: PickupRequest,
+  payload:
+    | { status: 'on_the_way' | 'arrived' }
+    | { status: 'reassigned_needed'; areaMismatchNote: string }
+    | { status: 'picked_up'; proofPhotoUrl: string; proofNote?: string }
+    | { status: 'failed'; proofPhotoUrl: string; failureReason: string; proofNote?: string }
+): Promise<void> {
+  const logId = makeSafeId('log');
+  const batch = writeBatch(db);
+  const pickupRef = doc(db, 'pickups', pickup.id);
+
+  if (payload.status === 'on_the_way' || payload.status === 'arrived') {
+    batch.update(pickupRef, {
+      status: payload.status,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
+      action: 'status_changed' as PickupLogAction,
+      actorId: actor.uid,
+      actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
+      actorRole: actor.role,
+      note:
+        payload.status === 'on_the_way'
+          ? 'Kurir sedang dalam perjalanan menuju lokasi pickup.'
+          : 'Kurir telah tiba di lokasi penjemputan.',
+      timestamp: serverTimestamp(),
+    });
+  } else if (payload.status === 'reassigned_needed') {
+    const note = payload.areaMismatchNote.trim().slice(0, FIELD_LIMITS.areaMismatchNoteMax);
+    if (note.length < 3) throw new Error('Tuliskan keterangan area yang benar.');
+
+    batch.update(pickupRef, {
+      status: 'reassigned_needed',
+      areaMismatchNote: note,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
+      action: 'area_mismatch' as PickupLogAction,
+      actorId: actor.uid,
+      actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
+      actorRole: actor.role,
+      note: `Kurir melaporkan bukan areanya: ${note}`,
+      timestamp: serverTimestamp(),
+    });
+    batch.set(doc(db, 'notifications', makeSafeId('ntf')), {
+      targetUserId: 'role:cs_admin',
+      title: `Butuh Alih Area · ${pickup.ticketCode}`,
+      message: `${actor.displayName} melaporkan ${pickup.customerName} bukan areanya (${note}). Segera tugaskan ulang.`,
+      type: 'area_mismatch' as NotificationType,
+      pickupId: pickup.id,
+      ticketCode: pickup.ticketCode,
+      isRead: false,
+      createdById: actor.uid,
+      createdAt: serverTimestamp(),
+    });
+  } else if (payload.status === 'picked_up') {
+    const proofPhotoUrl = payload.proofPhotoUrl.trim().slice(0, FIELD_LIMITS.proofPhotoUrlMax);
+    const proofNote = (payload.proofNote || '').trim().slice(0, FIELD_LIMITS.proofNoteMax);
+    if (proofPhotoUrl.length < 5) throw new Error('Foto bukti barang wajib diunggah.');
+
+    batch.update(pickupRef, {
+      status: 'picked_up',
+      proofPhotoUrl,
+      proofNote,
+      pickedUpAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
+      action: 'completed' as PickupLogAction,
+      actorId: actor.uid,
+      actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
+      actorRole: actor.role,
+      note: proofNote
+        ? `Pickup selesai dengan foto bukti. Catatan: ${proofNote}`
+        : 'Pickup selesai dan foto bukti barang telah divalidasi.',
+      timestamp: serverTimestamp(),
+    });
+    batch.set(doc(db, 'notifications', makeSafeId('ntf')), {
+      targetUserId: 'role:cs_admin',
+      title: `Pickup Selesai · ${pickup.ticketCode}`,
+      message: `${actor.displayName} menyelesaikan pickup ${pickup.customerName} dengan bukti foto.`,
+      type: 'completed' as NotificationType,
+      pickupId: pickup.id,
+      ticketCode: pickup.ticketCode,
+      isRead: false,
+      createdById: actor.uid,
+      createdAt: serverTimestamp(),
+    });
+  } else if (payload.status === 'failed') {
+    const proofPhotoUrl = payload.proofPhotoUrl.trim().slice(0, FIELD_LIMITS.proofPhotoUrlMax);
+    const failureReason = payload.failureReason.trim().slice(0, FIELD_LIMITS.failureReasonMax);
+    const proofNote = (payload.proofNote || '').trim().slice(0, FIELD_LIMITS.proofNoteMax);
+    if (proofPhotoUrl.length < 5) throw new Error('Foto bukti kendala wajib diunggah.');
+    if (failureReason.length < 3) throw new Error('Alasan gagal pickup wajib dipilih.');
+
+    batch.update(pickupRef, {
+      status: 'failed',
+      proofPhotoUrl,
+      failureReason,
+      proofNote,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
+      action: 'failed' as PickupLogAction,
+      actorId: actor.uid,
+      actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
+      actorRole: actor.role,
+      note: `Gagal pickup (${failureReason}). ${proofNote}`,
+      timestamp: serverTimestamp(),
+    });
+    batch.set(doc(db, 'notifications', makeSafeId('ntf')), {
+      targetUserId: 'role:cs_admin',
+      title: `Gagal Pickup · ${pickup.ticketCode}`,
+      message: `${pickup.customerName}: ${failureReason} (${actor.displayName}).`,
+      type: 'failed' as NotificationType,
+      pickupId: pickup.id,
+      ticketCode: pickup.ticketCode,
+      isRead: false,
+      createdById: actor.uid,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `pickups/${pickup.id}`);
+  }
+}
+
+export async function upsertCourierLocation(params: {
+  courierId: string;
+  courierName: string;
+  lat: number;
+  lng: number;
+  accuracy?: number;
+  isSharing: boolean;
+  activePickupId?: string;
+}): Promise<void> {
+  try {
+    await setDoc(doc(db, 'courier_locations', params.courierId), {
+      courierId: params.courierId,
+      courierName: params.courierName.slice(0, FIELD_LIMITS.displayNameMax),
+      lat: params.lat,
+      lng: params.lng,
+      ...(typeof params.accuracy === 'number' ? { accuracy: Math.round(params.accuracy) } : {}),
+      isSharing: params.isSharing,
+      ...(params.activePickupId ? { activePickupId: params.activePickupId } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `courier_locations/${params.courierId}`);
+  }
+}
+
+export async function markNotificationRead(notificationId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'notifications', notificationId), {
+      isRead: true,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `notifications/${notificationId}`);
+  }
+}
+
+export async function fetchPickupLogs(pickupId: string): Promise<PickupLog[]> {
+  try {
+    const q = query(
+      collection(db, 'pickups', pickupId, 'logs'),
+      orderBy('timestamp', 'desc'),
+      limit(40)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => mapPickupLog(d.id, d.data()));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `pickups/${pickupId}/logs`);
+  }
+}
+
+export async function seedInitialSalatigaTeam(actor: UserProfile): Promise<number> {
+  const existingStaff = await getDocs(query(collection(db, 'staff_accounts'), limit(10)));
+  if (existingStaff.size >= 4) {
+    return 0;
+  }
+
+  const starterStaff: Array<{
+    id: string;
+    email: string;
+    displayName: string;
+    phone: string;
+    role: UserRole;
+    vehicleInfo?: string;
+  }> = [
+    {
+      id: 'stf_kurir_1',
+      email: 'kurir.andi@gmail.com',
+      displayName: 'Andi Pratama',
+      phone: '081226011101',
+      role: 'kurir',
+      vehicleInfo: 'Motor Box · H 4120 SA',
+    },
+    {
+      id: 'stf_kurir_2',
+      email: 'kurir.bagus@gmail.com',
+      displayName: 'Bagus Setiawan',
+      phone: '081226011102',
+      role: 'kurir',
+      vehicleInfo: 'Motor Box · H 4892 SB',
+    },
+    {
+      id: 'stf_kurir_3',
+      email: 'kurir.dimas@gmail.com',
+      displayName: 'Dimas Nugroho',
+      phone: '081226011103',
+      role: 'kurir',
+      vehicleInfo: 'Blind Van · H 8821 CC',
+    },
+    {
+      id: 'stf_kurir_4',
+      email: 'kurir.rizky@gmail.com',
+      displayName: 'Rizky Hidayat',
+      phone: '081226011104',
+      role: 'kurir',
+      vehicleInfo: 'Motor Box · H 5519 SD',
+    },
+    {
+      id: 'stf_cs_salatiga',
+      email: 'cs.salatiga@gmail.com',
+      displayName: 'Siti Rahmawati',
+      phone: '081226011105',
+      role: 'cs',
+    },
+    {
+      id: 'stf_admin_salatiga',
+      email: 'admin.salatiga@gmail.com',
+      displayName: 'Hendra Wijaya',
+      phone: '081226011106',
+      role: 'admin',
+    },
+    {
+      id: 'stf_atasan_salatiga',
+      email: 'atasan.salatiga@gmail.com',
+      displayName: 'Bapak Agus Santoso',
+      phone: '081226011107',
+      role: 'atasan',
+    },
+  ];
+
+  const batch = writeBatch(db);
+  let count = 0;
+  for (const s of starterStaff) {
+    batch.set(doc(db, 'staff_accounts', s.id), {
+      email: s.email,
+      displayName: s.displayName,
+      phone: s.phone,
+      role: s.role,
+      ...(s.vehicleInfo ? { vehicleInfo: s.vehicleInfo } : {}),
+      isActive: true,
+      createdByUid: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    count++;
+  }
+
+  try {
+    await batch.commit();
+    return count;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'staff_accounts');
+  }
+}

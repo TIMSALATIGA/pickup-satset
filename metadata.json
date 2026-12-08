@@ -1,0 +1,6 @@
+{
+  "name": "JNE Salatiga Pickup Command",
+  "description": "Sistem monitoring pickup request real-time, pelacakan GPS kurir, validasi foto bukti barang, dan manajemen operasional JNE Express Cabang Salatiga.",
+  "requestFramePermissions": ["geolocation", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
