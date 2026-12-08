@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth } from 'firebase/auth';
+import { GoogleAuthProvider, createUserWithEmailAndPassword, getAuth, signOut } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -8,6 +8,11 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Use a separate Firebase app instance so creating a Dispatcher password account
+// does not sign the Superadmin out of the main application session.
+const provisionerApp = initializeApp(firebaseConfig, 'dispatcher-provisioner');
+const provisionerAuth = getAuth(provisionerApp);
 
 export async function provisionPasswordAccount(
   internalEmail: string,
@@ -18,34 +23,26 @@ export async function provisionPasswordAccount(
     throw new Error('Password minimal 6 karakter.');
   }
 
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    throw new Error('Silakan login sebagai Control Tower Lead terlebih dahulu.');
+  try {
+    const credential = await createUserWithEmailAndPassword(
+      provisionerAuth,
+      cleanEmail,
+      password
+    );
+    const uid = credential.user.uid;
+    await signOut(provisionerAuth).catch(() => undefined);
+    return uid;
+  } catch (error) {
+    await signOut(provisionerAuth).catch(() => undefined);
+    const code = (error as { code?: string })?.code || '';
+    if (code === 'auth/email-already-in-use') {
+      throw new Error('Username atau email tersebut sudah terdaftar. Gunakan username lain.');
+    }
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error('Metode login Email/Password belum diaktifkan di Firebase Authentication.');
+    }
+    throw error;
   }
-
-  const idToken = await currentUser.getIdToken();
-  const response = await fetch('/api/admin/provision-dispatcher', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({
-      internalEmail: cleanEmail,
-      password,
-    }),
-  });
-
-  const payload = (await response.json().catch(() => ({}))) as {
-    uid?: string;
-    error?: string;
-  };
-
-  if (!response.ok || !payload.uid) {
-    throw new Error(payload.error || 'Gagal membuat akun login Dispatcher.');
-  }
-
-  return payload.uid;
 }
 
 export enum OperationType {
