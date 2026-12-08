@@ -396,6 +396,18 @@ export async function removeStaffAccount(account: StaffAccount): Promise<void> {
   }
 }
 
+export async function deletePickupTask(actor: UserProfile, pickupId: string): Promise<void> {
+  if (actor.role !== 'superadmin' || !actor.isActive) {
+    throw new Error('Hanya Superadmin aktif yang dapat menghapus task pickup.');
+  }
+
+  try {
+    await deleteDoc(doc(db, 'pickups', pickupId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `pickups/${pickupId}`);
+  }
+}
+
 export async function createPickupRequest(
   actor: UserProfile,
   input: {
