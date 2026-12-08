@@ -18,6 +18,7 @@ import {
   STATUS_META,
   StaffAccount,
   canExecutePickupTasks,
+  formatInputOperatorLabel,
 } from '../types';
 import { LiveSalatigaMap } from './LiveSalatigaMap';
 
@@ -295,6 +296,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
         'No WhatsApp',
         'Kecamatan',
         'Alamat',
+        'Nama Petugas Input',
         'Rider / Driver',
         'Estimasi Paket',
         'Berat (kg)',
@@ -314,6 +316,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
           p.customerPhone,
           p.district,
           p.address,
+          formatInputOperatorLabel(p.inputOperatorName),
           p.assignedCourierName,
           p.packageCount,
           p.estimatedWeightKg,
@@ -863,6 +866,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
               <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
                 <th className="py-3 px-4">Tiket</th>
                 <th className="py-3 px-4">Pengirim & Alamat</th>
+                <th className="py-3 px-4">Petugas Input</th>
                 <th className="py-3 px-4">Rider / Driver</th>
                 <th className="py-3 px-4 text-right">Estimasi Paket</th>
                 <th className="py-3 px-4">Status</th>
@@ -872,7 +876,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
             <tbody className="divide-y divide-slate-100 text-xs">
               {scopedPickups.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500">
+                  <td colSpan={7} className="py-8 text-center text-slate-500">
                     Tidak ada order pickup pada tanggal{' '}
                     <span className="font-mono font-semibold">
                       {showAllDates ? 'terpilih' : formatIndoDate(selectedDate)}
@@ -896,6 +900,9 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
                         <div className="text-[11px] text-slate-500 max-w-md truncate">
                           {p.address}
                         </div>
+                      </td>
+                      <td className="py-3 px-4 text-slate-700">
+                        {formatInputOperatorLabel(p.inputOperatorName)}
                       </td>
                       <td className="py-3 px-4 font-medium text-slate-800">
                         {p.assignedCourierName}

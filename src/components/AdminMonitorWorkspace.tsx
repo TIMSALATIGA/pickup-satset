@@ -18,6 +18,7 @@ import {
   SalatigaDistrict,
   StaffAccount,
   canExecutePickupTasks,
+  formatInputOperatorLabel,
 } from '../types';
 import { ProofImage } from './ProofImage';
 
@@ -56,7 +57,8 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
         p.ticketCode.toLowerCase().includes(q) ||
         p.customerName.toLowerCase().includes(q) ||
         p.address.toLowerCase().includes(q) ||
-        p.assignedCourierName.toLowerCase().includes(q)
+        p.assignedCourierName.toLowerCase().includes(q) ||
+        (p.inputOperatorName || '').toLowerCase().includes(q)
       );
     });
   }, [pickups, showAllDates, dateFilter, districtFilter, courierFilter, search]);
@@ -129,6 +131,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
       'No WA',
       'Kecamatan',
       'Alamat',
+      'Nama Petugas Input',
       'Koli',
       'Berat (kg)',
       'Status',
@@ -144,6 +147,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
       p.customerPhone,
       p.district,
       p.address,
+      formatInputOperatorLabel(p.inputOperatorName),
       String(p.packageCount),
       String(p.estimatedWeightKg),
       STATUS_META[p.status].label,
@@ -373,6 +377,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
                   <th className="py-3 px-4">Tiket & Tanggal</th>
                   <th className="py-3 px-4">Pelanggan</th>
                   <th className="py-3 px-4">Area</th>
+                  <th className="py-3 px-4">Petugas Input</th>
                   <th className="py-3 px-4">Kurir</th>
                   <th className="py-3 px-4 text-right">Koli / Kg</th>
                   <th className="py-3 px-4">Status</th>
@@ -382,7 +387,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
               <tbody className="divide-y divide-slate-100 text-xs">
                 {filteredPickups.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-slate-500">
+                    <td colSpan={8} className="py-8 text-center text-slate-500">
                       Tidak ada catatan penjemputan sesuai filter.
                     </td>
                   </tr>
@@ -403,6 +408,9 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
                           </div>
                         </td>
                         <td className="py-3 px-4 text-slate-700">Kec. {p.district}</td>
+                        <td className="py-3 px-4 text-slate-700">
+                          {formatInputOperatorLabel(p.inputOperatorName)}
+                        </td>
                         <td className="py-3 px-4 text-slate-800">{p.assignedCourierName}</td>
                         <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
                           {p.packageCount} / {p.estimatedWeightKg} kg

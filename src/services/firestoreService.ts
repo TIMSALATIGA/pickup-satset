@@ -28,6 +28,7 @@ import {
   PickupRequest,
   PickupStatus,
   SALATIGA_DISTRICTS,
+  STATUS_META,
   SalatigaDistrict,
   StaffAccount,
   UserProfile,
@@ -113,12 +114,15 @@ export function mapPickup(id: string, data: Record<string, unknown>): PickupRequ
     assignedCourierName: String(data.assignedCourierName || ''),
     createdById: String(data.createdById || ''),
     createdByName: String(data.createdByName || ''),
+    inputOperatorName: data.inputOperatorName ? String(data.inputOperatorName) : undefined,
+    inputOperatorUid: data.inputOperatorUid ? String(data.inputOperatorUid) : undefined,
     proofPhotoUrl: data.proofPhotoUrl ? String(data.proofPhotoUrl) : undefined,
     proofNote: data.proofNote ? String(data.proofNote) : undefined,
     failureReason: data.failureReason ? String(data.failureReason) : undefined,
     areaMismatchNote: data.areaMismatchNote ? String(data.areaMismatchNote) : undefined,
     reassignmentCount: Number(data.reassignmentCount ?? 0),
     dateKey: String(data.dateKey || getTodayDateKey()),
+    lastCorrectionId: data.lastCorrectionId ? String(data.lastCorrectionId) : undefined,
     assignedAt: toDate(data.assignedAt),
     pickedUpAt: toDate(data.pickedUpAt),
     createdAt: toDate(data.createdAt),
@@ -135,6 +139,9 @@ export function mapPickupLog(id: string, data: Record<string, unknown>): PickupL
     actorRole: (data.actorRole as UserRole) || 'cs',
     fromCourierName: data.fromCourierName ? String(data.fromCourierName) : undefined,
     toCourierName: data.toCourierName ? String(data.toCourierName) : undefined,
+    fromStatus: data.fromStatus ? (data.fromStatus as PickupStatus) : undefined,
+    toStatus: data.toStatus ? (data.toStatus as PickupStatus) : undefined,
+    reason: data.reason ? String(data.reason) : undefined,
     note: String(data.note || ''),
     timestamp: toDate(data.timestamp),
   };
@@ -370,10 +377,20 @@ export async function updateStaffAccount(
 
 export async function removeStaffAccount(account: StaffAccount): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'staff_accounts', account.id));
     if (account.linkedUid) {
-      await deleteDoc(doc(db, 'users', account.linkedUid));
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'staff_accounts', account.id), {
+        isActive: false,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'users', account.linkedUid), {
+        isActive: false,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      return;
     }
+    await deleteDoc(doc(db, 'staff_accounts', account.id));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `staff_accounts/${account.id}`);
   }
@@ -394,6 +411,7 @@ export async function createPickupRequest(
     rawWhatsappText?: string;
     assignedCourierId: string;
     assignedCourierName: string;
+    inputOperatorName?: string;
   }
 ): Promise<{ pickupId: string; ticketCode: string }> {
   const customerName = input.customerName.trim().slice(0, FIELD_LIMITS.customerNameMax);
@@ -401,7 +419,27 @@ export async function createPickupRequest(
   const address = input.address.trim().slice(0, FIELD_LIMITS.addressMax);
   const notes = (input.notes || '').trim().slice(0, FIELD_LIMITS.notesMax);
   const rawWhatsappText = (input.rawWhatsappText || '').trim().slice(0, FIELD_LIMITS.rawWhatsappMax);
+  const rawInputOperator = input.inputOperatorName ?? '';
+  const trimmedOperatorName = rawInputOperator.trim().slice(0, FIELD_LIMITS.displayNameMax);
 
+  if (actor.role === 'cs') {
+    if (trimmedOperatorName.length < 2) {
+      throw new Error(
+        'Nama Petugas Input wajib diisi minimal 2 karakter (tidak boleh kosong atau hanya spasi).'
+      );
+    }
+  } else if (rawInputOperator.length > 0 && trimmedOperatorName.length < 2) {
+    throw new Error('Nama Petugas Input tidak boleh hanya spasi (minimal 2 karakter).');
+  }
+
+  const resolvedOperatorName =
+    trimmedOperatorName.length >= 2
+      ? trimmedOperatorName
+      : actor.displayName.trim().slice(0, FIELD_LIMITS.displayNameMax);
+
+  if (resolvedOperatorName.length < 2) {
+    throw new Error('Nama Petugas Input tidak valid.');
+  }
   if (customerName.length < 2) throw new Error('Nama pelanggan minimal 2 karakter.');
   if (!FIELD_PATTERNS.phone.test(customerPhone)) {
     throw new Error('Nomor WA pelanggan tidak valid (minimal 8 digit).');
@@ -438,6 +476,8 @@ export async function createPickupRequest(
     assignedCourierName: courierName,
     createdById: actor.uid,
     createdByName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
+    inputOperatorName: resolvedOperatorName,
+    inputOperatorUid: actor.uid,
     reassignmentCount: 0,
     dateKey,
     ...(hasCourier ? { assignedAt: serverTimestamp() } : {}),
@@ -451,9 +491,10 @@ export async function createPickupRequest(
     actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
     actorRole: actor.role,
     ...(hasCourier ? { toCourierName: courierName } : {}),
-    note: hasCourier
-      ? `Tiket pickup dibuat dari konfirmasi WA dan ditugaskan ke ${courierName} (Area ${input.district}).`
-      : `Tiket pickup dibuat dan masuk ke Pickup List (Area ${input.district}, menunggu penugasan kurir).`,
+    note: (hasCourier
+      ? `Tiket pickup dibuat oleh petugas ${resolvedOperatorName} dan ditugaskan ke ${courierName} (Area ${input.district}).`
+      : `Tiket pickup dibuat oleh petugas ${resolvedOperatorName} dan masuk ke Pickup List (Area ${input.district}, menunggu penugasan kurir).`
+    ).slice(0, FIELD_LIMITS.notesMax),
     timestamp: serverTimestamp(),
   });
 
@@ -519,12 +560,101 @@ export async function updatePickupDetails(
     updatedAt: serverTimestamp(),
   });
 
+  const changes: string[] = [];
+  if (customerName !== pickup.customerName) {
+    changes.push(`Nama: ${pickup.customerName} -> ${customerName}`);
+  }
+  if (customerPhone !== pickup.customerPhone) {
+    changes.push(`HP: ${pickup.customerPhone} -> ${customerPhone}`);
+  }
+  if (updates.district !== pickup.district) {
+    changes.push(`Kec: ${pickup.district} -> ${updates.district}`);
+  }
+  if (updates.packageCount !== pickup.packageCount) {
+    changes.push(`Koli: ${pickup.packageCount} -> ${updates.packageCount}`);
+  }
+
   batch.set(doc(db, 'pickups', pickup.id, 'logs', makeSafeId('log')), {
     action: 'status_changed' as PickupLogAction,
     actorId: actor.uid,
     actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
     actorRole: actor.role,
-    note: `Data order pickup diperbarui oleh ${actor.displayName} (${customerName}, ${updates.packageCount} koli).`,
+    note: (changes.length > 0
+      ? `Data order diperbarui oleh ${actor.displayName} (${changes.join('; ')}).`
+      : `Data order pickup diperbarui oleh ${actor.displayName} (${customerName}, ${updates.packageCount} koli).`
+    ).slice(0, FIELD_LIMITS.notesMax),
+    timestamp: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `pickups/${pickup.id}`);
+  }
+}
+
+export async function correctPickupStatus(
+  actor: UserProfile,
+  pickup: PickupRequest,
+  updates: {
+    toStatus: 'pending' | 'assigned' | 'reassigned_needed' | 'failed';
+    reason: string;
+    failureReason?: string;
+    areaMismatchNote?: string;
+  }
+): Promise<void> {
+  if (actor.role !== 'admin' && actor.role !== 'superadmin') {
+    throw new Error('Hanya Hub & Traffic Admin atau Control Tower Lead yang dapat melakukan koreksi status.');
+  }
+  if (updates.toStatus === pickup.status) {
+    throw new Error('Status koreksi harus berbeda dari status saat ini.');
+  }
+  if (updates.toStatus === 'assigned' && !pickup.assignedCourierId) {
+    throw new Error('Order belum memiliki kurir. Gunakan fitur tugaskan kurir terlebih dahulu.');
+  }
+
+  const cleanReason = updates.reason.trim().slice(0, 300);
+  if (cleanReason.length < 5) {
+    throw new Error('Alasan koreksi status wajib diisi minimal 5 karakter.');
+  }
+
+  const correctionId = makeSafeId('cor');
+  const batch = writeBatch(db);
+  const pickupPatch: Record<string, unknown> = {
+    status: updates.toStatus,
+    lastCorrectionId: correctionId,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (updates.toStatus === 'pending') {
+    pickupPatch.assignedCourierId = '';
+    pickupPatch.assignedCourierName = 'Belum Ditugaskan';
+  } else if (updates.toStatus === 'failed') {
+    const cleanFail = (updates.failureReason || cleanReason).trim().slice(0, FIELD_LIMITS.failureReasonMax);
+    if (cleanFail.length < 3) {
+      throw new Error('Keterangan alasan gagal wajib diisi.');
+    }
+    pickupPatch.failureReason = cleanFail;
+  } else if (updates.toStatus === 'reassigned_needed') {
+    const cleanMismatch = (updates.areaMismatchNote || cleanReason).trim().slice(0, FIELD_LIMITS.areaMismatchNoteMax);
+    if (cleanMismatch.length >= 3) {
+      pickupPatch.areaMismatchNote = cleanMismatch;
+    }
+  }
+
+  batch.update(doc(db, 'pickups', pickup.id), pickupPatch);
+  batch.set(doc(db, 'pickups', pickup.id, 'logs', correctionId), {
+    action: 'status_corrected' as PickupLogAction,
+    actorId: actor.uid,
+    actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
+    actorRole: actor.role,
+    fromStatus: pickup.status,
+    toStatus: updates.toStatus,
+    reason: cleanReason,
+    note: `Koreksi status (${STATUS_META[pickup.status].label} -> ${STATUS_META[updates.toStatus].label}): ${cleanReason}`.slice(
+      0,
+      FIELD_LIMITS.notesMax
+    ),
     timestamp: serverTimestamp(),
   });
 

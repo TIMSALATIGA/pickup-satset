@@ -78,9 +78,6 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
   const [actionError, setActionError] = useState('');
 
   const myTasks = useMemo(() => {
-    if (currentUser.role === 'superadmin') {
-      return pickups;
-    }
     return pickups.filter(
       (p) =>
         p.assignedCourierId === currentUser.uid ||

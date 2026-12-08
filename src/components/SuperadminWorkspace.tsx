@@ -88,15 +88,22 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
 
       if (isPasswordMode) {
         const cleanUser = username.trim().toLowerCase().replace(/^@+/, '');
-        if (!FIELD_PATTERNS.username.test(cleanUser)) {
-          throw new Error(
-            'Username harus 3–32 karakter (huruf kecil, angka, titik, underscore, atau strip).'
-          );
+        if (cleanUser.includes('@')) {
+          if (!FIELD_PATTERNS.email.test(cleanUser)) {
+            throw new Error('Format email dispatcher tidak valid.');
+          }
+          targetEmail = cleanUser;
+        } else {
+          if (!FIELD_PATTERNS.username.test(cleanUser)) {
+            throw new Error(
+              'Username harus 3–32 karakter (huruf kecil, angka, titik, underscore, atau strip), atau masukkan email lengkap.'
+            );
+          }
+          targetEmail = usernameToDispatcherEmail(cleanUser);
         }
         if (password.length < 6) {
           throw new Error('Password minimal 6 karakter.');
         }
-        targetEmail = usernameToDispatcherEmail(cleanUser);
         linkedUid = await provisionPasswordAccount(targetEmail, password);
       }
 
@@ -111,7 +118,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
 
       setSuccessMsg(
         isPasswordMode
-          ? `Akun ${displayName} (${ROLE_LABELS[role]}) berhasil dibuat. Operator dapat langsung login dengan username "${username
+          ? `Akun ${displayName} (${ROLE_LABELS[role]}) berhasil dibuat. Petugas dapat langsung login dengan "${username
               .trim()
               .toLowerCase()}" dan password yang Anda atur.`
           : `Akun ${displayName} (${ROLE_LABELS[role]}) berhasil dibuat. Staf dapat langsung login dengan Google (${targetEmail}).`
@@ -244,15 +251,15 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
               <>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Username Dispatcher
+                    Email atau Username Dispatcher
                   </label>
                   <input
                     type="text"
                     required
-                    maxLength={32}
+                    maxLength={FIELD_LIMITS.emailMax}
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Contoh: cs.pagi atau dispatcher1"
+                    placeholder="srg.salatiga@jne.co.id atau cs.pagi"
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                   />
                   <p className="mt-1 text-[11px] text-slate-400">
@@ -491,12 +498,12 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
-                          {s.email !== currentUser.email && (
+                          {s.email !== currentUser.email && (!s.linkedUid || s.isActive) && (
                             <button
                               type="button"
                               onClick={() => handleDelete(s)}
                               className="p-1.5 rounded-md border border-slate-200 text-[#C83232] hover:bg-red-50"
-                              title="Hapus Akun"
+                              title={s.linkedUid ? 'Nonaktifkan Akun' : 'Hapus Undangan'}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

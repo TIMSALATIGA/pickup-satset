@@ -24,6 +24,7 @@ import {
   StaffAccount,
   UserProfile,
   canExecutePickupTasks,
+  formatInputOperatorLabel,
 } from '../types';
 import {
   SAMPLE_WHATSAPP_TEMPLATE,
@@ -57,7 +58,9 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
     () => couriers.filter((c) => canExecutePickupTasks(c.role) && c.isActive),
     [couriers]
   );
+  const isCsRole = currentUser.role === 'cs';
 
+  const [inputOperatorName, setInputOperatorName] = useState('');
   const [rawWhatsappText, setRawWhatsappText] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -122,6 +125,22 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+
+    const trimmedOperator = inputOperatorName.trim();
+    if (isCsRole) {
+      if (!trimmedOperator) {
+        setFormError('Nama Petugas Input wajib diisi (tidak boleh kosong atau hanya spasi).');
+        return;
+      }
+      if (trimmedOperator.length < 2) {
+        setFormError('Nama Petugas Input minimal 2 karakter.');
+        return;
+      }
+    } else if (inputOperatorName.length > 0 && trimmedOperator.length < 2) {
+      setFormError('Nama Petugas Input tidak boleh hanya spasi (minimal 2 karakter).');
+      return;
+    }
+
     const chosenCourier = selectedCourierId
       ? activeCouriers.find((c) => (c.linkedUid || c.id) === selectedCourierId)
       : undefined;
@@ -146,6 +165,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
         rawWhatsappText,
         assignedCourierId: chosenCourier ? chosenCourier.linkedUid || chosenCourier.id : '',
         assignedCourierName: chosenCourier ? chosenCourier.displayName : 'Belum Ditugaskan',
+        inputOperatorName: trimmedOperator,
       });
 
       const reply = buildWhatsAppCustomerConfirmation({
@@ -159,7 +179,8 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
       setLastCreatedReply({ ticketCode, message: reply });
       setCopiedReply(false);
 
-      // Reset form fields
+      // Reset form fields (including inputOperatorName so shared CS shifts stay isolated)
+      setInputOperatorName('');
       setRawWhatsappText('');
       setCustomerName('');
       setCustomerPhone('');
@@ -202,7 +223,8 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
         p.ticketCode.toLowerCase().includes(q) ||
         p.customerName.toLowerCase().includes(q) ||
         p.address.toLowerCase().includes(q) ||
-        p.assignedCourierName.toLowerCase().includes(q)
+        p.assignedCourierName.toLowerCase().includes(q) ||
+        (p.inputOperatorName || '').toLowerCase().includes(q)
       );
     });
   }, [pickups, statusFilter, searchQuery]);
@@ -254,6 +276,33 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
           </div>
 
           <form onSubmit={handleSubmit} className="p-5 space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Nama Petugas Input{' '}
+                {isCsRole ? (
+                  <span className="text-[#C83232]">*</span>
+                ) : (
+                  <span className="text-slate-400 font-normal">
+                    (Opsional — default {currentUser.displayName})
+                  </span>
+                )}
+              </label>
+              <input
+                type="text"
+                required={isCsRole}
+                maxLength={FIELD_LIMITS.displayNameMax}
+                value={inputOperatorName}
+                onChange={(e) => setInputOperatorName(e.target.value)}
+                placeholder="Masukkan nama lengkap petugas"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
+              />
+              {isCsRole && (
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Wajib diisi oleh petugas yang sedang menginput order di akun bersama Pickup Dispatcher.
+                </p>
+              )}
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Tempel Pesan Formulir WhatsApp Pelanggan
@@ -582,6 +631,9 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                         </div>
                         <div className="text-xs text-slate-500 truncate">
                           {p.address} · Kurir: {p.assignedCourierName}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                          Petugas Input: <span className="font-medium text-slate-700">{formatInputOperatorLabel(p.inputOperatorName)}</span>
                         </div>
                         {p.areaMismatchNote && (
                           <div className="text-xs font-medium text-[#C83232] mt-1">

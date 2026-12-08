@@ -23,12 +23,25 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isDispatcherPasswordAuth() {
+      return isSignedIn()
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.email is string
+        && (
+          request.auth.token.email.lower() == 'srg.salatiga@jne.co.id' ||
+          request.auth.token.email.lower().matches('^[a-z0-9._\\-]+@dispatcher\\.jnesalatiga\\.local$')
+        );
+    }
+
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        isDispatcherPasswordAuth()
+      );
     }
 
     function isBootstrappedSuperadmin() {
-      return isVerified() && request.auth.token.email == 'jnesala3@gmail.com';
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email == 'jnesala3@gmail.com';
     }
 
     function userDocExists() {
@@ -43,6 +56,12 @@ service cloud.firestore {
       return isVerified() && userDocExists() && currentUserData().isActive == true;
     }
 
+    function currentUserRole() {
+      return isBootstrappedSuperadmin() && !userDocExists()
+        ? 'superadmin'
+        : currentUserData().role;
+    }
+
     function hasRole(roles) {
       return isActiveStaff() && currentUserData().role in roles;
     }
@@ -55,24 +74,32 @@ service cloud.firestore {
       return isBootstrappedSuperadmin() || hasRole(['superadmin', 'admin']);
     }
 
-    function isDispatcher() {
-      return isBootstrappedSuperadmin() || hasRole(['superadmin', 'admin', 'cs']);
+    function isOperationalManager() {
+      return isBootstrappedSuperadmin() || hasRole(['superadmin', 'admin', 'atasan']);
     }
 
-    function isDispatcherOrManager() {
+    function isDispatcher() {
       return isBootstrappedSuperadmin() || hasRole(['superadmin', 'admin', 'cs', 'atasan']);
     }
 
+    function isDispatcherOrManager() {
+      return isDispatcher();
+    }
+
     function isCourier() {
-      return hasRole(['kurir']);
+      return hasRole(['kurir', 'driver']);
     }
 
     function isAssignedCourier(assignedCourierId) {
-      return assignedCourierId == request.auth.uid || (
-        userDocExists() &&
-        currentUserData().keys().hasAny(['inviteId']) &&
-        assignedCourierId == currentUserData().inviteId
-      );
+      return assignedCourierId is string
+        && assignedCourierId.size() >= 1
+        && (
+          assignedCourierId == request.auth.uid || (
+            userDocExists() &&
+            currentUserData().keys().hasAny(['inviteId']) &&
+            assignedCourierId == currentUserData().inviteId
+          )
+        );
     }
 
     function isNotificationRecipient(targetUserId) {
@@ -84,7 +111,7 @@ service cloud.firestore {
     }
 
     function isValidRole(r) {
-      return r in ['superadmin', 'atasan', 'admin', 'cs', 'kurir'];
+      return r in ['superadmin', 'atasan', 'admin', 'cs', 'kurir', 'driver'];
     }
 
     function isValidZone(z) {
@@ -99,15 +126,25 @@ service cloud.firestore {
       return s in ['pending', 'assigned', 'on_the_way', 'arrived', 'picked_up', 'failed', 'reassigned_needed'];
     }
 
+    function isValidProofForPickup(proofUrl, pickupId) {
+      return proofUrl is string
+        && proofUrl.size() >= 11
+        && proofUrl.size() <= 140
+        && proofUrl.matches('^fsproof://[a-zA-Z0-9_\\-]+$')
+        && exists(/databases/$(database)/documents/pickup_proofs/$(proofUrl[10:proofUrl.size()]))
+        && get(/databases/$(database)/documents/pickup_proofs/$(proofUrl[10:proofUrl.size()])).data.pickupId == pickupId
+        && get(/databases/$(database)/documents/pickup_proofs/$(proofUrl[10:proofUrl.size()])).data.uploadedById == request.auth.uid;
+    }
+
     // --- Validation Blueprints ---
     function isValidStaffAccount(data) {
-      return data.keys().hasAll(['email', 'displayName', 'phone', 'role', 'zone', 'isActive', 'createdByUid', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['email', 'displayName', 'phone', 'role', 'isActive', 'createdByUid', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['email', 'displayName', 'phone', 'role', 'zone', 'vehicleInfo', 'isActive', 'linkedUid', 'createdByUid', 'createdAt', 'updatedAt'])
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 160 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
         && data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 24 && data.phone.matches('^[0-9+\\-\\s]{8,24}$')
         && data.role is string && isValidRole(data.role)
-        && data.zone is string && isValidZone(data.zone)
+        && (!data.keys().hasAny(['zone']) || (data.zone is string && isValidZone(data.zone)))
         && (!data.keys().hasAny(['vehicleInfo']) || (data.vehicleInfo is string && data.vehicleInfo.size() <= 60))
         && data.isActive is bool
         && (!data.keys().hasAny(['linkedUid']) || (data.linkedUid is string && data.linkedUid.size() <= 128))
@@ -117,7 +154,7 @@ service cloud.firestore {
     }
 
     function isValidUserProfile(data) {
-      return data.keys().hasAll(['uid', 'email', 'displayName', 'phone', 'role', 'zone', 'isActive', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'phone', 'role', 'isActive', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'inviteId', 'email', 'displayName', 'phone', 'role', 'zone', 'vehicleInfo', 'isActive', 'createdAt', 'updatedAt'])
         && data.uid is string && isValidId(data.uid)
         && (!data.keys().hasAny(['inviteId']) || (data.inviteId is string && isValidId(data.inviteId)))
@@ -125,7 +162,7 @@ service cloud.firestore {
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
         && data.phone is string && data.phone.size() <= 24
         && data.role is string && isValidRole(data.role)
-        && data.zone is string && isValidZone(data.zone)
+        && (!data.keys().hasAny(['zone']) || (data.zone is string && isValidZone(data.zone)))
         && (!data.keys().hasAny(['vehicleInfo']) || (data.vehicleInfo is string && data.vehicleInfo.size() <= 60))
         && data.isActive is bool
         && data.createdAt is timestamp
@@ -143,8 +180,9 @@ service cloud.firestore {
           'ticketCode', 'customerName', 'customerPhone', 'address', 'district',
           'lat', 'lng', 'packageCount', 'estimatedWeightKg', 'notes', 'rawWhatsappText',
           'status', 'assignedCourierId', 'assignedCourierName', 'createdById', 'createdByName',
+          'inputOperatorName', 'inputOperatorUid',
           'proofPhotoUrl', 'proofNote', 'failureReason', 'areaMismatchNote',
-          'reassignmentCount', 'dateKey', 'assignedAt', 'pickedUpAt', 'createdAt', 'updatedAt'
+          'reassignmentCount', 'dateKey', 'lastCorrectionId', 'assignedAt', 'pickedUpAt', 'createdAt', 'updatedAt'
         ])
         && data.ticketCode is string && data.ticketCode.size() >= 10 && data.ticketCode.size() <= 32 && data.ticketCode.matches('^SLG-[0-9]{8}-[0-9]{3,4}$')
         && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
@@ -162,37 +200,59 @@ service cloud.firestore {
         && data.assignedCourierName is string && data.assignedCourierName.size() <= 80
         && data.createdById is string && isValidId(data.createdById)
         && data.createdByName is string && data.createdByName.size() <= 80
+        && (!data.keys().hasAny(['inputOperatorName']) || (data.inputOperatorName is string && data.inputOperatorName.trim().size() >= 2 && data.inputOperatorName.size() <= 80))
+        && (!data.keys().hasAny(['inputOperatorUid']) || (data.inputOperatorUid is string && isValidId(data.inputOperatorUid)))
         && (!data.keys().hasAny(['proofPhotoUrl']) || (data.proofPhotoUrl is string && data.proofPhotoUrl.size() <= 500))
         && (!data.keys().hasAny(['proofNote']) || (data.proofNote is string && data.proofNote.size() <= 400))
         && (!data.keys().hasAny(['failureReason']) || (data.failureReason is string && data.failureReason.size() <= 200))
         && (!data.keys().hasAny(['areaMismatchNote']) || (data.areaMismatchNote is string && data.areaMismatchNote.size() <= 200))
         && data.reassignmentCount is number && data.reassignmentCount >= 0 && data.reassignmentCount <= 100
         && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && (!data.keys().hasAny(['lastCorrectionId']) || isValidId(data.lastCorrectionId))
         && (!data.keys().hasAny(['assignedAt']) || data.assignedAt is timestamp)
         && (!data.keys().hasAny(['pickedUpAt']) || data.pickedUpAt is timestamp)
+        && (data.status != 'picked_up' || (
+          data.keys().hasAll(['proofPhotoUrl', 'pickedUpAt'])
+          && data.proofPhotoUrl is string
+          && data.proofPhotoUrl.matches('^fsproof://[a-zA-Z0-9_\\-]+$')
+          && data.assignedCourierId.size() >= 1
+        ))
+        && (data.status != 'failed' || (
+          data.keys().hasAny(['failureReason'])
+          && data.failureReason is string
+          && data.failureReason.size() >= 3
+        ))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidPickupLog(data) {
       return data.keys().hasAll(['action', 'actorId', 'actorName', 'actorRole', 'note', 'timestamp'])
-        && data.keys().hasOnly(['action', 'actorId', 'actorName', 'actorRole', 'fromCourierName', 'toCourierName', 'note', 'timestamp'])
-        && data.action in ['created', 'assigned', 'status_changed', 'area_mismatch', 'reassigned', 'completed', 'failed']
+        && data.keys().hasOnly(['action', 'actorId', 'actorName', 'actorRole', 'fromCourierName', 'toCourierName', 'fromStatus', 'toStatus', 'reason', 'note', 'timestamp'])
+        && data.action in ['created', 'assigned', 'status_changed', 'status_corrected', 'area_mismatch', 'reassigned', 'completed', 'failed']
         && data.actorId is string && isValidId(data.actorId)
         && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80
         && data.actorRole is string && isValidRole(data.actorRole)
         && (!data.keys().hasAny(['fromCourierName']) || (data.fromCourierName is string && data.fromCourierName.size() <= 80))
         && (!data.keys().hasAny(['toCourierName']) || (data.toCourierName is string && data.toCourierName.size() <= 80))
+        && (!data.keys().hasAny(['fromStatus']) || (data.fromStatus is string && isValidPickupStatus(data.fromStatus)))
+        && (!data.keys().hasAny(['toStatus']) || (data.toStatus is string && isValidPickupStatus(data.toStatus)))
+        && (!data.keys().hasAny(['reason']) || (data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 300))
+        && (data.action != 'status_corrected' || (
+          data.keys().hasAll(['fromStatus', 'toStatus', 'reason'])
+          && data.fromStatus != data.toStatus
+          && data.toStatus != 'picked_up'
+        ))
         && data.note is string && data.note.size() <= 400
         && data.timestamp is timestamp;
     }
 
     function isValidCourierLocation(data) {
-      return data.keys().hasAll(['courierId', 'courierName', 'zone', 'lat', 'lng', 'isSharing', 'updatedAt'])
+      return data.keys().hasAll(['courierId', 'courierName', 'lat', 'lng', 'isSharing', 'updatedAt'])
         && data.keys().hasOnly(['courierId', 'courierName', 'zone', 'lat', 'lng', 'accuracy', 'isSharing', 'activePickupId', 'updatedAt'])
         && data.courierId is string && isValidId(data.courierId)
         && data.courierName is string && data.courierName.size() >= 1 && data.courierName.size() <= 80
-        && data.zone is string && isValidZone(data.zone)
+        && (!data.keys().hasAny(['zone']) || (data.zone is string && isValidZone(data.zone)))
         && data.lat is number && data.lat >= -90 && data.lat <= 90
         && data.lng is number && data.lng >= -180 && data.lng <= 180
         && (!data.keys().hasAny(['accuracy']) || (data.accuracy is number && data.accuracy >= 0))
@@ -215,6 +275,17 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidPickupProof(data) {
+      return data.keys().hasAll(['pickupId', 'ticketCode', 'uploadedById', 'dataUrl', 'createdAt'])
+        && data.keys().hasOnly(['pickupId', 'ticketCode', 'uploadedById', 'dataUrl', 'createdAt'])
+        && data.pickupId is string && isValidId(data.pickupId)
+        && data.ticketCode is string && data.ticketCode.size() >= 10 && data.ticketCode.size() <= 32
+        && data.uploadedById is string && isValidId(data.uploadedById)
+        && data.dataUrl is string && data.dataUrl.size() >= 30 && data.dataUrl.size() <= 350000
+        && data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,.*')
+        && data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /staff_accounts/{accountId} {
       allow get: if isVerified() && isValidId(accountId) && (isDispatcherOrManager() || existing().email == request.auth.token.email.lower());
@@ -231,12 +302,13 @@ service cloud.firestore {
         && (
           isSuperadmin() ||
           (
-            existing().email == request.auth.token.email.lower()
+            (!existing().keys().hasAny(['linkedUid']) || existing().linkedUid == request.auth.uid)
+            && existing().email == request.auth.token.email.lower()
             && incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt'])
             && incoming().linkedUid == request.auth.uid
           )
         );
-      allow delete: if isVerified() && isValidId(accountId) && isSuperadmin();
+      allow delete: if isVerified() && isValidId(accountId) && isSuperadmin() && !existing().keys().hasAny(['linkedUid']);
     }
 
     match /users/{userId} {
@@ -256,7 +328,7 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId)).data.email == request.auth.token.email.lower()
             && get(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId)).data.isActive == true
             && incoming().role == get(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId)).data.role
-            && incoming().zone == get(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId)).data.zone
+            && (!isDispatcherPasswordAuth() || incoming().role == 'cs')
             && incoming().isActive == true
           )
         );
@@ -269,10 +341,12 @@ service cloud.firestore {
           isSuperadmin() ||
           (
             request.auth.uid == userId
+            && incoming().role == existing().role
+            && incoming().isActive == existing().isActive
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'vehicleInfo', 'updatedAt'])
           )
         );
-      allow delete: if isVerified() && isValidId(userId) && isSuperadmin();
+      allow delete: if false;
     }
 
     match /pickups/{pickupId} {
@@ -281,25 +355,27 @@ service cloud.firestore {
       allow create: if isVerified() && isValidId(pickupId) && isValidPickup(incoming())
         && isDispatcher()
         && incoming().createdById == request.auth.uid
+        && incoming().keys().hasAll(['inputOperatorName', 'inputOperatorUid'])
+        && incoming().inputOperatorUid == request.auth.uid
+        && incoming().inputOperatorName.trim().size() >= 2
+        && incoming().status in ['pending', 'assigned']
+        && (
+          (incoming().status == 'pending' && incoming().assignedCourierId == '') ||
+          (incoming().status == 'assigned' && incoming().assignedCourierId.size() >= 1 && incoming().keys().hasAny(['assignedAt']) && incoming().assignedAt == request.time)
+        )
+        && incoming().reassignmentCount == 0
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerified() && isValidId(pickupId) && isValidPickup(incoming())
         && incoming().createdById == existing().createdById
+        && (!existing().keys().hasAny(['inputOperatorName']) ? !incoming().keys().hasAny(['inputOperatorName']) : (incoming().keys().hasAny(['inputOperatorName']) && incoming().inputOperatorName == existing().inputOperatorName))
+        && (!existing().keys().hasAny(['inputOperatorUid']) ? !incoming().keys().hasAny(['inputOperatorUid']) : (incoming().keys().hasAny(['inputOperatorUid']) && incoming().inputOperatorUid == existing().inputOperatorUid))
         && incoming().createdAt == existing().createdAt
         && incoming().ticketCode == existing().ticketCode
+        && incoming().dateKey == existing().dateKey
         && incoming().updatedAt == request.time
         && (
-          isAdminOrSuper() ||
-          (
-            isDispatcher()
-            && existing().status != 'picked_up'
-            && existing().status != 'failed'
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'assignedCourierId', 'assignedCourierName', 'reassignmentCount',
-              'assignedAt', 'areaMismatchNote', 'notes', 'district', 'address',
-              'lat', 'lng', 'packageCount', 'estimatedWeightKg', 'updatedAt'
-            ])
-          ) ||
+          // Tier 1: Assigned courier/driver lifecycle transitions (ONLY path allowed to set picked_up)
           (
             isCourier()
             && isAssignedCourier(existing().assignedCourierId)
@@ -317,20 +393,63 @@ service cloud.firestore {
               ) ||
               (
                 incoming().status == 'picked_up'
-                && incoming().proofPhotoUrl is string && incoming().proofPhotoUrl.size() >= 5
                 && incoming().keys().hasAny(['pickedUpAt']) && incoming().pickedUpAt == request.time
+                && isValidProofForPickup(incoming().proofPhotoUrl, pickupId)
                 && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'proofPhotoUrl', 'proofNote', 'pickedUpAt', 'updatedAt'])
               ) ||
               (
                 incoming().status == 'failed'
-                && incoming().proofPhotoUrl is string && incoming().proofPhotoUrl.size() >= 5
                 && incoming().failureReason is string && incoming().failureReason.size() >= 3
+                && isValidProofForPickup(incoming().proofPhotoUrl, pickupId)
                 && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'proofPhotoUrl', 'proofNote', 'failureReason', 'updatedAt'])
               )
             )
+          ) ||
+          // Tier 2: Dispatcher / Manager operational dispatch & edit on non-terminal pickups (cannot set picked_up or failed)
+          (
+            isDispatcher()
+            && existing().status != 'picked_up'
+            && existing().status != 'failed'
+            && incoming().status in ['pending', 'assigned', 'reassigned_needed']
+            && incoming().reassignmentCount >= existing().reassignmentCount
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'customerName', 'customerPhone', 'status', 'assignedCourierId', 'assignedCourierName',
+              'reassignmentCount', 'assignedAt', 'areaMismatchNote', 'notes', 'district', 'address',
+              'lat', 'lng', 'packageCount', 'estimatedWeightKg', 'updatedAt'
+            ])
+          ) ||
+          // Tier 3: Manager/Admin/Superadmin descriptive metadata edit (cannot touch status, courier, or proof)
+          (
+            isOperationalManager()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'customerName', 'customerPhone', 'address', 'district', 'lat', 'lng',
+              'packageCount', 'estimatedWeightKg', 'notes', 'updatedAt'
+            ])
+          ) ||
+          // Tier 4: Auditable Special Status Correction by Admin / Superadmin (cannot set picked_up; requires atomic status_corrected log)
+          (
+            isAdminOrSuper()
+            && incoming().status in ['pending', 'assigned', 'reassigned_needed', 'failed']
+            && incoming().status != existing().status
+            && incoming().keys().hasAny(['lastCorrectionId'])
+            && isValidId(incoming().lastCorrectionId)
+            && incoming().diff(existing()).affectedKeys().hasAny(['lastCorrectionId'])
+            && incoming().diff(existing()).affectedKeys().hasAny(['status'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'lastCorrectionId', 'assignedCourierId', 'assignedCourierName',
+              'assignedAt', 'areaMismatchNote', 'failureReason', 'updatedAt'
+            ])
+            && existsAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId))
+            && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.action == 'status_corrected'
+            && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.actorId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.fromStatus == existing().status
+            && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.toStatus == incoming().status
+            && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.reason is string
+            && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.reason.size() >= 5
+            && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.timestamp == request.time
           )
         );
-      allow delete: if isVerified() && isValidId(pickupId) && isAdminOrSuper();
+      allow delete: if false;
 
       match /logs/{logId} {
         allow get, list: if isVerified() && isValidId(pickupId) && (
@@ -339,24 +458,37 @@ service cloud.firestore {
         );
         allow create: if isVerified() && isValidId(pickupId) && isValidId(logId) && isValidPickupLog(incoming())
           && incoming().actorId == request.auth.uid
+          && incoming().actorRole == currentUserRole()
           && incoming().timestamp == request.time
+          && existsAfter(/databases/$(database)/documents/pickups/$(pickupId))
           && (
-            isDispatcher() ||
-            (isCourier() && isAssignedCourier(get(/databases/$(database)/documents/pickups/$(pickupId)).data.assignedCourierId))
+            (
+              incoming().action == 'status_corrected'
+              && isAdminOrSuper()
+              && getAfter(/databases/$(database)/documents/pickups/$(pickupId)).data.keys().hasAny(['lastCorrectionId'])
+              && getAfter(/databases/$(database)/documents/pickups/$(pickupId)).data.lastCorrectionId == logId
+            ) ||
+            (
+              incoming().action != 'status_corrected'
+              && (
+                isDispatcher() ||
+                (isCourier() && isAssignedCourier(getAfter(/databases/$(database)/documents/pickups/$(pickupId)).data.assignedCourierId))
+              )
+            )
           );
         allow update, delete: if false;
       }
     }
 
     match /courier_locations/{courierId} {
-      allow get: if isVerified() && isValidId(courierId) && (isDispatcherOrManager() || request.auth.uid == courierId);
-      allow list: if isVerified() && (isDispatcherOrManager() || existing().courierId == request.auth.uid);
-      allow create, update: if isVerified() && isValidId(courierId) && (isActiveStaff() || isBootstrappedSuperadmin())
+      allow get: if isVerified() && isValidId(courierId) && (isDispatcherOrManager() || (isCourier() && request.auth.uid == courierId));
+      allow list: if isVerified() && (isDispatcherOrManager() || (isCourier() && existing().courierId == request.auth.uid));
+      allow create, update: if isVerified() && isValidId(courierId) && isCourier()
         && request.auth.uid == courierId
         && isValidCourierLocation(incoming())
         && incoming().courierId == request.auth.uid
         && incoming().updatedAt == request.time;
-      allow delete: if isVerified() && isValidId(courierId) && isAdminOrSuper();
+      allow delete: if false;
     }
 
     match /notifications/{notificationId} {
@@ -368,22 +500,60 @@ service cloud.firestore {
         isNotificationRecipient(existing().targetUserId) ||
         (isDispatcher() && existing().targetUserId == 'role:cs_admin')
       );
-      allow create: if isVerified() && isValidId(notificationId) && (isActiveStaff() || isBootstrappedSuperadmin())
+      allow create: if isVerified() && isValidId(notificationId)
         && isValidNotification(incoming())
         && incoming().createdById == request.auth.uid
-        && incoming().createdAt == request.time;
+        && incoming().isRead == false
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/pickups/$(incoming().pickupId))
+        && (
+          (
+            isDispatcher()
+            && (
+              incoming().targetUserId == 'role:cs_admin' ||
+              exists(/databases/$(database)/documents/users/$(incoming().targetUserId)) ||
+              exists(/databases/$(database)/documents/staff_accounts/$(incoming().targetUserId))
+            )
+          ) ||
+          (
+            isCourier()
+            && incoming().targetUserId == 'role:cs_admin'
+            && incoming().type in ['area_mismatch', 'completed', 'failed']
+            && isAssignedCourier(getAfter(/databases/$(database)/documents/pickups/$(incoming().pickupId)).data.assignedCourierId)
+          )
+        );
       allow update: if isVerified() && isValidId(notificationId) && isValidNotification(incoming())
         && incoming().createdById == existing().createdById
         && incoming().createdAt == existing().createdAt
         && incoming().targetUserId == existing().targetUserId
+        && incoming().isRead == true
         && (
           isNotificationRecipient(existing().targetUserId) ||
           (isDispatcher() && existing().targetUserId == 'role:cs_admin')
         )
         && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
-      allow delete: if isVerified() && isValidId(notificationId) && (
-        isNotificationRecipient(existing().targetUserId) || isAdminOrSuper()
+      allow delete: if false;
+    }
+
+    match /pickup_proofs/{proofId} {
+      allow get: if isVerified() && isValidId(proofId) && (
+        isDispatcherOrManager() ||
+        (
+          isCourier() &&
+          exists(/databases/$(database)/documents/pickups/$(existing().pickupId)) &&
+          isAssignedCourier(get(/databases/$(database)/documents/pickups/$(existing().pickupId)).data.assignedCourierId)
+        )
       );
+      allow list: if false;
+      allow create: if isVerified() && isValidId(proofId) && isValidPickupProof(incoming())
+        && incoming().uploadedById == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/pickups/$(incoming().pickupId))
+        && isCourier()
+        && isAssignedCourier(get(/databases/$(database)/documents/pickups/$(incoming().pickupId)).data.assignedCourierId)
+        && get(/databases/$(database)/documents/pickups/$(incoming().pickupId)).data.status != 'picked_up'
+        && get(/databases/$(database)/documents/pickups/$(incoming().pickupId)).data.status != 'failed';
+      allow update, delete: if false;
     }
   }
 }

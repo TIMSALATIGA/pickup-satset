@@ -22,6 +22,7 @@ export type PickupLogAction =
   | 'created'
   | 'assigned'
   | 'status_changed'
+  | 'status_corrected'
   | 'area_mismatch'
   | 'reassigned'
   | 'completed'
@@ -72,12 +73,15 @@ export interface PickupRequest {
   assignedCourierName: string;
   createdById: string;
   createdByName: string;
+  inputOperatorName?: string;
+  inputOperatorUid?: string;
   proofPhotoUrl?: string;
   proofNote?: string;
   failureReason?: string;
   areaMismatchNote?: string;
   reassignmentCount: number;
   dateKey: string;
+  lastCorrectionId?: string;
   assignedAt: Date | null;
   pickedUpAt: Date | null;
   createdAt: Date | null;
@@ -92,6 +96,9 @@ export interface PickupLog {
   actorRole: UserRole;
   fromCourierName?: string;
   toCourierName?: string;
+  fromStatus?: PickupStatus;
+  toStatus?: PickupStatus;
+  reason?: string;
   note: string;
   timestamp: Date | null;
 }
@@ -144,14 +151,20 @@ export const FIELD_PATTERNS = {
 } as const;
 
 export const BOOTSTRAPPED_SUPERADMIN_EMAIL = 'jnesala3@gmail.com';
+export const SHARED_DISPATCHER_EMAIL = 'srg.salatiga@jne.co.id';
 export const DISPATCHER_EMAIL_DOMAIN = '@dispatcher.jnesalatiga.local';
+
+export function formatInputOperatorLabel(inputOperatorName?: string): string {
+  const trimmed = (inputOperatorName || '').trim();
+  return trimmed || 'Data lama / belum tersedia';
+}
 
 export function isFieldAgentRole(role: UserRole): boolean {
   return role === 'kurir' || role === 'driver';
 }
 
 export function canExecutePickupTasks(role: UserRole): boolean {
-  return role === 'kurir' || role === 'driver' || role === 'admin';
+  return role === 'kurir' || role === 'driver';
 }
 
 export function usernameToDispatcherEmail(username: string): string {
@@ -220,7 +233,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 export const ROLE_DESCRIPTIONS: Record<UserRole, string> = {
   superadmin: 'Kendali penuh seluruh modul, manajemen user & otorisasi cabang',
   atasan: 'Dashboard, live tracking, tarik laporan, buat & edit order pickup',
-  admin: 'Pengawasan SLA, audit foto bukti, rekap & tugas pickup lapangan (Rider/Driver)',
+  admin: 'Pengawasan SLA, audit foto bukti, rekap operasional & koreksi status',
   cs: 'Penerimaan order WhatsApp & dispatch (bisa login username & password)',
   kurir: 'Armada motor/lapangan, tombol Start/Finish & unggah bukti foto',
   driver: 'Armada mobil/van, tombol Start/Finish & unggah bukti foto',

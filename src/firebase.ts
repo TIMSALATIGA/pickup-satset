@@ -1,11 +1,6 @@
-import { deleteApp, initializeApp } from 'firebase/app';
-import {
-  GoogleAuthProvider,
-  createUserWithEmailAndPassword,
-  getAuth,
-  signOut,
-} from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { initializeApp } from 'firebase/app';
+import { GoogleAuthProvider, getAuth } from 'firebase/auth';
+import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
@@ -23,33 +18,34 @@ export async function provisionPasswordAccount(
     throw new Error('Password minimal 6 karakter.');
   }
 
-  const secondaryName = `provision_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const secondaryApp = initializeApp(firebaseConfig, secondaryName);
-  const secondaryAuth = getAuth(secondaryApp);
-  try {
-    const cred = await createUserWithEmailAndPassword(secondaryAuth, cleanEmail, password);
-    const uid = cred.user.uid;
-    await signOut(secondaryAuth).catch(() => undefined);
-    return uid;
-  } catch (err) {
-    const code = (err as { code?: string })?.code || '';
-    if (code === 'auth/email-already-in-use') {
-      throw new Error(
-        'Username tersebut sudah terdaftar di sistem autentikasi. Gunakan username lain.'
-      );
-    }
-    if (code === 'auth/weak-password') {
-      throw new Error('Password terlalu lemah (minimal 6 karakter).');
-    }
-    if (code === 'auth/operation-not-allowed') {
-      throw new Error(
-        'Metode login Email/Password belum aktif di Firebase Authentication Console.'
-      );
-    }
-    throw new Error(err instanceof Error ? err.message : 'Gagal membuat akun login Dispatcher.');
-  } finally {
-    await deleteApp(secondaryApp).catch(() => undefined);
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Silakan login sebagai Control Tower Lead terlebih dahulu.');
   }
+
+  const idToken = await currentUser.getIdToken();
+  const response = await fetch('/api/admin/provision-dispatcher', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      internalEmail: cleanEmail,
+      password,
+    }),
+  });
+
+  const payload = (await response.json().catch(() => ({}))) as {
+    uid?: string;
+    error?: string;
+  };
+
+  if (!response.ok || !payload.uid) {
+    throw new Error(payload.error || 'Gagal membuat akun login Dispatcher.');
+  }
+
+  return payload.uid;
 }
 
 export enum OperationType {
@@ -61,21 +57,27 @@ export enum OperationType {
   WRITE = 'write',
 }
 
-export interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
+function mapFriendlyFirestoreMessage(code: string, rawMessage: string): string {
+  if (code === 'permission-denied' || rawMessage.includes('Missing or insufficient permissions')) {
+    return 'Akses data ditolak oleh aturan keamanan sistem.';
+  }
+  if (code === 'unauthenticated') {
+    return 'Sesi login Anda telah berakhir. Silakan masuk kembali.';
+  }
+  if (code === 'failed-precondition') {
+    return 'Operasi tidak memenuhi syarat keamanan atau urutan proses yang diizinkan.';
+  }
+  if (code === 'not-found') {
+    return 'Data yang diminta tidak ditemukan.';
+  }
+  if (
+    code === 'unavailable' ||
+    rawMessage.includes('the client is offline') ||
+    rawMessage.includes('network')
+  ) {
+    return 'Koneksi ke database sedang terganggu. Periksa jaringan internet Anda.';
+  }
+  return 'Terjadi kendala saat memproses data. Silakan coba lagi.';
 }
 
 export function handleFirestoreError(
@@ -83,35 +85,19 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
-    operationType,
-    path,
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
-}
+  const code = (error as { code?: string })?.code || 'unknown';
+  const rawMessage = error instanceof Error ? error.message : String(error);
 
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
+  if (import.meta.env.DEV) {
+    console.error('Firestore Error:', {
+      operationType,
+      path,
+      code,
+      authenticated: Boolean(auth.currentUser),
+    });
+  } else {
+    console.error('Firestore Error:', { operationType, code });
   }
-}
 
-void testConnection();
+  throw new Error(mapFriendlyFirestoreMessage(code, rawMessage));
+}

@@ -24,6 +24,7 @@ import {
   StaffAccount,
   UserProfile,
   canExecutePickupTasks,
+  formatInputOperatorLabel,
 } from '../types';
 
 interface PickupListWorkspaceProps {
@@ -101,7 +102,8 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
         p.customerName.toLowerCase().includes(q) ||
         p.address.toLowerCase().includes(q) ||
         p.ticketCode.toLowerCase().includes(q) ||
-        p.district.toLowerCase().includes(q)
+        p.district.toLowerCase().includes(q) ||
+        (p.inputOperatorName || '').toLowerCase().includes(q)
       );
     });
   }, [dateFilteredPickups, leftScope, leftDistrict, leftSearchApplied, leftSearchInput]);
@@ -541,8 +543,17 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
                         <div className="text-xs text-slate-600 line-clamp-2 mt-0.5">
                           {p.address} (Kec. {p.district})
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-1">
-                          Kurir: <strong className="text-slate-700">{p.assignedCourierName}</strong>
+                        <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap gap-x-2">
+                          <span>
+                            Kurir: <strong className="text-slate-700">{p.assignedCourierName}</strong>
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            Petugas Input:{' '}
+                            <strong className="text-slate-700">
+                              {formatInputOperatorLabel(p.inputOperatorName)}
+                            </strong>
+                          </span>
                         </div>
                       </button>
 
@@ -731,8 +742,12 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
                       <div className="text-xs text-slate-600 line-clamp-2 mt-0.5">
                         {p.address} (Kec. {p.district})
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
-                        {p.packageCount} koli · {p.estimatedWeightKg} kg
+                      <div className="text-[11px] text-slate-500 mt-1 tabular-nums flex flex-wrap gap-x-2">
+                        <span>
+                          {p.packageCount} koli · {p.estimatedWeightKg} kg
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>Input: {formatInputOperatorLabel(p.inputOperatorName)}</span>
                       </div>
                     </button>
                   );

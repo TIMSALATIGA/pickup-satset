@@ -22,9 +22,14 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       let friendly = this.state.message;
-      if (this.state.message.includes('Missing or insufficient permissions')) {
+      if (
+        this.state.message.includes('Missing or insufficient permissions') ||
+        this.state.message.includes('permission-denied')
+      ) {
         friendly =
-          'Akses data ditolak oleh aturan keamanan. Pastikan akun Anda terdaftar dan aktif oleh Superadmin.';
+          'Akses data ditolak oleh aturan keamanan. Pastikan akun Anda terdaftar dan aktif oleh Control Tower Lead.';
+      } else if (this.state.message.trim().startsWith('{')) {
+        friendly = 'Terjadi kesalahan saat memuat data aplikasi. Silakan muat ulang halaman.';
       }
 
       return (

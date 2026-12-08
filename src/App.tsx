@@ -283,7 +283,7 @@ export default function App() {
     if (role === 'superadmin') return WORKSPACE_NAV;
     if (role === 'admin') {
       return WORKSPACE_NAV.filter(
-        (v) => v.id === 'admin' || v.id === 'cs' || v.id === 'pickup_list' || v.id === 'kurir'
+        (v) => v.id === 'admin' || v.id === 'cs' || v.id === 'pickup_list'
       );
     }
     if (role === 'atasan') return WORKSPACE_NAV.filter((v) => v.id === 'atasan' || v.id === 'cs');
@@ -317,7 +317,7 @@ export default function App() {
     setLoginError('');
     const cleanUser = dispatcherUsername.trim().toLowerCase().replace(/^@+/, '');
     if (!cleanUser) {
-      setLoginError('Masukkan username Pickup Dispatcher.');
+      setLoginError('Masukkan email atau username Pickup Dispatcher.');
       return;
     }
     if (!dispatcherPassword) {
@@ -339,11 +339,11 @@ export default function App() {
         code === 'auth/wrong-password' ||
         code === 'auth/user-not-found'
       ) {
-        setLoginError('Username atau password Pickup Dispatcher tidak sesuai.');
+        setLoginError('Email/username atau password Pickup Dispatcher tidak sesuai.');
       } else if (code === 'auth/too-many-requests') {
         setLoginError('Terlalu banyak percobaan login. Tunggu beberapa menit lalu coba lagi.');
       } else {
-        setLoginError(err instanceof Error ? err.message : 'Gagal masuk dengan username.');
+        setLoginError(err instanceof Error ? err.message : 'Gagal masuk dengan email atau username.');
       }
     } finally {
       setSigningInPassword(false);
@@ -464,20 +464,21 @@ export default function App() {
             ) : (
               <form onSubmit={handleDispatcherLogin} className="space-y-4">
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Masuk khusus meja <strong>Pickup Dispatcher (CS)</strong> menggunakan username dan
-                  password yang diberikan Control Tower Lead.
+                  Masuk khusus meja <strong>Pickup Dispatcher (CS)</strong> menggunakan email (mis.{' '}
+                  <span className="font-mono text-slate-800">srg.salatiga@jne.co.id</span>) atau
+                  username dan password yang diberikan Control Tower Lead.
                 </p>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Username
+                    Email atau Username
                   </label>
                   <input
                     type="text"
                     required
                     value={dispatcherUsername}
                     onChange={(e) => setDispatcherUsername(e.target.value)}
-                    placeholder="Contoh: cs.pagi"
+                    placeholder="srg.salatiga@jne.co.id"
                     className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-mono text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                   />
                 </div>
@@ -768,7 +769,12 @@ export default function App() {
       {selectedPickup && (
         <PickupDetailModal
           pickup={selectedPickup}
+          currentUser={profile}
           onClose={() => setSelectedPickup(null)}
+          onSuccess={(msg) => {
+            showToast(msg);
+            setSelectedPickup(null);
+          }}
           onEdit={
             canManagePickups &&
             (profile.role === 'atasan' ||
