@@ -283,7 +283,7 @@ export default function App() {
     if (role === 'superadmin') return WORKSPACE_NAV;
     if (role === 'admin') {
       return WORKSPACE_NAV.filter(
-        (v) => v.id === 'admin' || v.id === 'cs' || v.id === 'pickup_list'
+        (v) => v.id === 'admin' || v.id === 'cs' || v.id === 'pickup_list' || v.id === 'kurir'
       );
     }
     if (role === 'atasan') return WORKSPACE_NAV.filter((v) => v.id === 'atasan' || v.id === 'cs');

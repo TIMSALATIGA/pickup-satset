@@ -4,8 +4,8 @@
 1. **Strict RBAC Provisioning**: Only the bootstrapped Superadmin (`jnesala3@gmail.com`, verified email) or an active Superadmin in `users` can create, update, or delete `staff_accounts` and modify another user's `role` or `isActive` status. Dispatcher password account creation in Firebase Auth is performed server-side after ID token + superadmin verification.
 2. **No Self-Assigned Roles or Escalation**: A newly authenticated user can only create their own `users/{uid}` document by referencing an active `staff_accounts/{inviteId}` whose `email` matches `request.auth.token.email` and whose `role` matches the invite verbatim. Users updating their own profile may only touch `displayName`, `phone`, `vehicleInfo`, and `updatedAt` (never `role`, `isActive`, `inviteId`, `uid`, or `email`).
 3. **Strict Assigned-Courier Pickup Completion (`picked_up`)**:
-   - **ONLY** an active `kurir` or `driver` explicitly assigned to that pickup (`assignedCourierId == request.auth.uid` or verified `inviteId`) may set `status: 'picked_up'`.
-   - `cs`, `atasan`, `admin`, and `superadmin` are **strictly blocked** from setting `status: 'picked_up'` via any direct update or correction path.
+   - **ONLY** an active `kurir`, `driver`, or `admin` (when doubling as pickup officer) **explicitly assigned** to that pickup (`assignedCourierId == request.auth.uid` or verified `inviteId`) may set `status: 'picked_up'`.
+   - `cs`, `atasan`, and `superadmin` are **strictly blocked** from setting `status: 'picked_up'` via any direct update or correction path, and `admin` cannot set `picked_up` on pickups assigned to another courier or via `status_corrected`.
    - Transitioning to `picked_up` or `failed` requires a verified `fsproof://{proofId}` referencing an existing `/pickup_proofs/{proofId}` document whose `pickupId` matches the pickup document and `uploadedById == request.auth.uid`, plus `pickedUpAt == request.time` (for `picked_up`).
 4. **Auditable Special Status Correction**:
    - Operational status corrections are restricted to `admin` and `superadmin`, cannot target `picked_up`, and must atomically write a `logs/{lastCorrectionId}` entry (`action: 'status_corrected'`) enforced via `getAfter()` containing `actorId`, `actorRole`, `fromStatus`, `toStatus`, `reason`, and `timestamp == request.time`.
@@ -13,7 +13,7 @@
    - `pickups`, `pickups/{pickupId}/logs`, `pickup_proofs`, `notifications`, and `courier_locations` forbid `delete` from the client application (`allow delete: if false`).
    - `logs` forbid `update` and `delete` (`allow update, delete: if false`) and verify `actorId == request.auth.uid` and `actorRole == currentUserRole()`.
 6. **Scoped Notifications**:
-   - Couriers (`kurir`/`driver`) can only create notifications addressed to `'role:cs_admin'` for their own assigned `pickupId` and types `['area_mismatch', 'completed', 'failed']`.
+   - Couriers (`kurir`/`driver`) and `admin` acting as courier can only create notifications addressed to `'role:cs_admin'` for their own assigned `pickupId` and types `['area_mismatch', 'completed', 'failed']` (while `admin` also holds dispatcher notification privileges).
    - Dispatchers/managers can only target `'role:cs_admin'` or an existing registered `users`/`staff_accounts` identifier for an existing `pickupId`.
 7. **Temporal Integrity**: `createdAt`, `updatedAt`, `pickedUpAt`, and log `timestamp` fields are strictly validated against `request.time`.
 8. **Input Operator Identity & Immutability**: Newly created pickups must record `inputOperatorName` (non-whitespace, 2–80 chars) and `inputOperatorUid == request.auth.uid`. Both fields are immutable after creation; legacy documents without these fields remain compatible and cannot be retrofitted via update. Shared Pickup Dispatcher login (`srg.salatiga@jne.co.id`) is verified under password auth with strict `cs` role enforcement.
@@ -23,7 +23,7 @@
 2. **Unassigned Courier Completes Pickup**: `update /pickups/p1` by another `kurir` -> **PERMISSION_DENIED**.
 3. **CS Completes Pickup**: `update /pickups/p1` by `cs` setting `status: 'picked_up'` -> **PERMISSION_DENIED**.
 4. **Atasan (Branch Head) Completes Pickup**: `update /pickups/p1` by `atasan` setting `status: 'picked_up'` -> **PERMISSION_DENIED**.
-5. **Admin Completes Pickup**: `update /pickups/p1` by `admin` setting `status: 'picked_up'` (even if assigned or via correction path) -> **PERMISSION_DENIED**.
+5. **Admin Completes Unassigned/Other Courier's Pickup or Uses Correction**: `update /pickups/p1` (assigned to `kurir_1`) by `admin` setting `status: 'picked_up'` directly or via correction path -> **PERMISSION_DENIED**.
 6. **Superadmin Completes Pickup**: `update /pickups/p1` by `superadmin` setting `status: 'picked_up'` -> **PERMISSION_DENIED**.
 7. **Assigned Courier Completes Pickup Without Proof Photo**: `update /pickups/p1` by assigned `kurir` with missing/non-existent/mismatched `proofPhotoUrl` -> **PERMISSION_DENIED**.
 8. **Courier Modifies Another Courier's Pickup**: `update /pickups/p_other` by `kurir` -> **PERMISSION_DENIED**.
@@ -32,3 +32,4 @@
 11. **Deleting Pickup Through App**: `delete /pickups/p1` by `kurir`, `cs`, `admin`, or `superadmin` -> **PERMISSION_DENIED**.
 12. **Modifying or Deleting Audit Log**: `update` or `delete /pickups/p1/logs/log1` by any role including `superadmin` -> **PERMISSION_DENIED**.
 13. **Valid Auditable Status Correction**: Batch update `/pickups/p1` + create `/pickups/p1/logs/{corId}` by `admin`/`superadmin` with `action: 'status_corrected'`, `fromStatus`, `toStatus != 'picked_up'`, `reason` -> **ALLOWED**.
+14. **Admin Assigned as Pickup Officer Completes Own Assigned Pickup With Valid Proof**: `update /pickups/p_admin` (assigned to `admin_1`) by `admin_1` with `status: 'picked_up'`, valid `fsproof://{proofId}` uploaded by `admin_1`, and `pickedUpAt: serverTimestamp()` -> **ALLOWED**.

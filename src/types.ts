@@ -164,7 +164,7 @@ export function isFieldAgentRole(role: UserRole): boolean {
 }
 
 export function canExecutePickupTasks(role: UserRole): boolean {
-  return role === 'kurir' || role === 'driver';
+  return role === 'kurir' || role === 'driver' || role === 'admin';
 }
 
 export function usernameToDispatcherEmail(username: string): string {
@@ -233,7 +233,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 export const ROLE_DESCRIPTIONS: Record<UserRole, string> = {
   superadmin: 'Kendali penuh seluruh modul, manajemen user & otorisasi cabang',
   atasan: 'Dashboard, live tracking, tarik laporan, buat & edit order pickup',
-  admin: 'Pengawasan SLA, audit foto bukti, rekap operasional & koreksi status',
+  admin: 'Pengawasan SLA, audit foto bukti, koreksi status & dapat merangkap tugas pickup',
   cs: 'Penerimaan order WhatsApp & dispatch (bisa login username & password)',
   kurir: 'Armada motor/lapangan, tombol Start/Finish & unggah bukti foto',
   driver: 'Armada mobil/van, tombol Start/Finish & unggah bukti foto',

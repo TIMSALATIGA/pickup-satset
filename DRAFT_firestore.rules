@@ -87,7 +87,7 @@ service cloud.firestore {
     }
 
     function isCourier() {
-      return hasRole(['kurir', 'driver']);
+      return hasRole(['kurir', 'driver', 'admin']);
     }
 
     function isAssignedCourier(assignedCourierId) {

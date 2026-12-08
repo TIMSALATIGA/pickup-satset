@@ -162,6 +162,36 @@ async function seedFixtureData() {
       dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/',
       createdAt: now,
     });
+
+    await db.collection('pickups').doc('p_admin').set({
+      ticketCode: 'SLG-20261208-103',
+      customerName: 'Outlet Kue Tingkir',
+      customerPhone: '081311223344',
+      address: 'Jl. Argoboga No. 7, Sidomukti',
+      district: 'Sidomukti',
+      lat: -7.3348,
+      lng: 110.4932,
+      packageCount: 2,
+      estimatedWeightKg: 3,
+      status: 'arrived',
+      assignedCourierId: 'admin_1',
+      assignedCourierName: 'Hendra Admin',
+      createdById: 'cs_1',
+      createdByName: 'Siti Dispatcher',
+      reassignmentCount: 0,
+      dateKey: '2026-12-08',
+      assignedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await db.collection('pickup_proofs').doc('proof_p_admin').set({
+      pickupId: 'p_admin',
+      ticketCode: 'SLG-20261208-103',
+      uploadedById: 'admin_1',
+      dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/',
+      createdAt: now,
+    });
   });
 }
 
@@ -414,6 +444,19 @@ test('13. Auditable status correction by Admin/Superadmin with mandatory log -> 
     timestamp: serverTs(),
   });
   await assertSucceeds(batch.commit());
+});
+
+test('14. Hub & Traffic Admin explicitly assigned as pickup officer completes own pickup with valid proof -> ALLOWED', async () => {
+  const adminDb = authedDb('admin_1', 'admin.salatiga@gmail.com');
+  await assertSucceeds(
+    adminDb.collection('pickups').doc('p_admin').update({
+      status: 'picked_up',
+      proofPhotoUrl: 'fsproof://proof_p_admin',
+      proofNote: 'Diambil langsung oleh Hub & Traffic Admin saat backup lapangan',
+      pickedUpAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
 });
 
 assert.ok(true);
