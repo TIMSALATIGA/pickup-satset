@@ -342,14 +342,23 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
         {/* Top Navy Header Banner */}
         <div className="bg-[#0B2265] px-5 py-3.5 text-white flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-sm sm:text-base font-extrabold tracking-tight">
-              Dashboard Monitoring Order Pickup
-            </h1>
-            <span className="text-xs text-blue-100 font-mono tabular-nums">
-              Cabang Salatiga ·{' '}
-              {showAllDates ? 'Semua Tanggal' : formatIndoDate(selectedDate)}
-            </span>
+          <div className="flex items-center gap-3.5">
+            <div className="rounded-lg bg-white px-2.5 py-1 shrink-0">
+              <img
+                src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
+                alt="JNE Express Salatiga"
+                className="h-9 w-auto object-contain"
+              />
+            </div>
+            <div>
+              <h1 className="text-sm sm:text-base font-extrabold tracking-tight">
+                Dashboard Monitoring Order Pickup
+              </h1>
+              <span className="text-xs text-blue-100 font-mono tabular-nums">
+                Cabang Salatiga ·{' '}
+                {showAllDates ? 'Semua Tanggal' : formatIndoDate(selectedDate)}
+              </span>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 print:hidden">

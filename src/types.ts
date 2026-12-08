@@ -206,7 +206,7 @@ export const SALATIGA_DISTRICTS: Record<
 
 export const ROLE_LABELS: Record<UserRole, string> = {
   superadmin: 'Control Tower Lead',
-  atasan: 'Branch Ops Head',
+  atasan: 'Branch Head',
   admin: 'Hub & Traffic Admin',
   cs: 'Pickup Dispatcher',
   kurir: 'Express Pickup Rider',

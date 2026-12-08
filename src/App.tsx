@@ -22,7 +22,6 @@ import {
   PackageCheck,
   Shield,
   Smartphone,
-  Truck,
   Users,
 } from 'lucide-react';
 import { AdminMonitorWorkspace } from './components/AdminMonitorWorkspace';
@@ -351,10 +350,12 @@ export default function App() {
   if (authStatus === 'loading') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
-        <div className="text-center space-y-2">
-          <div className="w-10 h-10 rounded-xl bg-[#0B2265] text-white font-bold flex items-center justify-center mx-auto">
-            JNE
-          </div>
+        <div className="text-center space-y-3">
+          <img
+            src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
+            alt="JNE Express Salatiga"
+            className="h-16 w-auto object-contain mx-auto"
+          />
           <p className="text-xs font-semibold text-slate-600">
             Menyiapkan Sistem Monitoring JNE Salatiga...
           </p>
@@ -367,14 +368,18 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-6">
         <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white overflow-hidden">
-          <div className="bg-[#0B2265] px-7 py-6 text-white">
-            <div className="flex items-center justify-between">
-              <span className="text-lg font-extrabold tracking-tight">
-                JNE Salatiga Pickup Command
-              </span>
-              <Truck className="w-5 h-5 text-[#FCA5A5]" />
+          <div className="bg-white px-7 pt-6 pb-4 flex justify-center border-b border-slate-100">
+            <img
+              src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
+              alt="JNE Express Salatiga"
+              className="h-20 w-auto object-contain"
+            />
+          </div>
+          <div className="bg-[#0B2265] px-7 py-3.5 text-white text-center">
+            <div className="text-sm font-extrabold tracking-tight">
+              Pickup Command Center
             </div>
-            <p className="mt-1.5 text-xs text-blue-100 leading-relaxed">
+            <p className="mt-1 text-[11px] text-blue-100 leading-relaxed">
               Portal operasional internal tim JNE Express Cabang Salatiga untuk monitoring pickup
               request, pelacakan GPS armada, dan validasi bukti penjemputan.
             </p>
@@ -426,7 +431,7 @@ export default function App() {
                     <span aria-hidden="true">·</span>
                     <span>Hub & Traffic Admin</span>
                     <span aria-hidden="true">·</span>
-                    <span>Branch Ops Head</span>
+                    <span>Branch Head</span>
                   </div>
                 </div>
 
@@ -556,11 +561,17 @@ export default function App() {
       <div className="flex-1 flex">
         {/* Desktop Sidebar (Navy JNE) */}
         <aside className="hidden lg:flex lg:w-64 lg:flex-col bg-[#0B2265] text-white shrink-0 print:hidden">
-          <div className="px-6 py-5 border-b border-white/10">
-            <div className="text-base font-extrabold tracking-tight whitespace-nowrap">
-              JNE Salatiga
+          <div className="px-4 py-4 border-b border-white/10 space-y-2">
+            <div className="rounded-xl bg-white px-3 py-2 flex items-center justify-center">
+              <img
+                src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
+                alt="JNE Express Salatiga"
+                className="h-12 w-auto object-contain"
+              />
             </div>
-            <div className="text-[11px] text-blue-200 mt-0.5">Pickup Command Center</div>
+            <div className="text-[11px] font-semibold text-blue-200 text-center tracking-wide">
+              Pickup Command Center
+            </div>
           </div>
 
           <nav className="flex-1 px-3 py-4 space-y-1">
@@ -608,9 +619,11 @@ export default function App() {
           {/* Compact Top Header */}
           <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 lg:px-8 h-14 flex items-center justify-between gap-4 print:hidden">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="lg:hidden font-extrabold text-sm text-[#0B2265] whitespace-nowrap">
-                JNE Salatiga
-              </span>
+              <img
+                src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
+                alt="JNE Express Salatiga"
+                className="lg:hidden h-9 w-auto object-contain shrink-0"
+              />
               <span className="hidden lg:inline text-sm font-bold text-slate-900 whitespace-nowrap">
                 {currentNavMeta.label}
               </span>
