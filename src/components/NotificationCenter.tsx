@@ -94,7 +94,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
       >
         <Bell className="w-4 h-4" />
         {unreadCount > 0 && (
-          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#E31E24] text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
+          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C83232] text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}
@@ -121,7 +121,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                   type="button"
                   onClick={handleMarkAllRead}
                   title="Tandai semua sudah dibaca"
-                  className="p-1.5 rounded-lg text-[#0B2265] hover:bg-slate-200/70 transition-colors"
+                  className="p-1.5 rounded-lg text-[#0F3D4C] hover:bg-slate-200/70 transition-colors"
                 >
                   <CheckCheck className="w-4 h-4" />
                 </button>

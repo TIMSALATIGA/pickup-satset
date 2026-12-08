@@ -188,7 +188,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
               onClick={() => setViewMode(tab.id)}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                 viewMode === tab.id
-                  ? 'bg-white text-[#0B2265] shadow-xs'
+                  ? 'bg-white text-[#0F3D4C] shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -244,7 +244,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
           <button
             type="button"
             onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B2265] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#071747] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F3D4C] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0A2C37] whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
             Unduh CSV
@@ -349,7 +349,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
         <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <FileText className="w-4 h-4 text-[#0B2265]" />
+              <FileText className="w-4 h-4 text-[#0F3D4C]" />
               <h2 className="text-sm font-bold text-slate-900">
                 Histori Penjemputan & Laporan Harian
               </h2>
@@ -361,7 +361,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Cari kode tiket atau pelanggan..."
-                className="rounded-lg border border-slate-200 pl-8 pr-3 py-1.5 text-xs w-56 focus:border-[#0B2265] focus:outline-none"
+                className="rounded-lg border border-slate-200 pl-8 pr-3 py-1.5 text-xs w-56 focus:border-[#0F3D4C] focus:outline-none"
               />
             </div>
           </div>
@@ -465,7 +465,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
                 key={p.id}
                 type="button"
                 onClick={() => onSelectPickup(p)}
-                className="text-left rounded-xl border border-slate-200 bg-white overflow-hidden hover:border-[#0B2265] transition-colors"
+                className="text-left rounded-xl border border-slate-200 bg-white overflow-hidden hover:border-[#0F3D4C] transition-colors"
               >
                 <div className="h-44 bg-slate-100 overflow-hidden">
                   <ProofImage
@@ -488,7 +488,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
                     Kurir: {p.assignedCourierName} · Kec. {p.district}
                   </div>
                   {p.failureReason && (
-                    <div className="text-xs text-[#E31E24] font-medium truncate">
+                    <div className="text-xs text-[#C83232] font-medium truncate">
                       {p.failureReason}
                     </div>
                   )}

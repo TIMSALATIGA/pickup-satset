@@ -179,7 +179,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
         <section className="xl:col-span-4 rounded-xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <UserPlus className="w-5 h-5 text-[#0B2265]" />
+              <UserPlus className="w-5 h-5 text-[#0F3D4C]" />
               <div>
                 <h2 className="text-sm font-bold text-slate-900">Buat Akun User</h2>
                 <p className="text-xs text-slate-500">
@@ -195,7 +195,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
               <select
                 value={role}
                 onChange={(e) => setRole(e.target.value as UserRole)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
               >
                 {ALL_ROLES.map((r) => (
                   <option key={r} value={r}>
@@ -219,7 +219,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                     onClick={() => setCsAuthMode('password')}
                     className={`py-1.5 px-2 rounded-md text-xs font-semibold transition-colors ${
                       csAuthMode === 'password'
-                        ? 'bg-white text-[#0B2265] shadow-xs'
+                        ? 'bg-white text-[#0F3D4C] shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -230,7 +230,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                     onClick={() => setCsAuthMode('google')}
                     className={`py-1.5 px-2 rounded-md text-xs font-semibold transition-colors ${
                       csAuthMode === 'google'
-                        ? 'bg-white text-[#0B2265] shadow-xs'
+                        ? 'bg-white text-[#0F3D4C] shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -253,7 +253,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="Contoh: cs.pagi atau dispatcher1"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                   />
                   <p className="mt-1 text-[11px] text-slate-400">
                     Bisa dipakai bersamaan dari beberapa perangkat/komputer CS.
@@ -272,7 +272,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Minimal 6 karakter"
-                      className="w-full rounded-lg border border-slate-300 pl-3 pr-10 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                      className="w-full rounded-lg border border-slate-300 pl-3 pr-10 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                     />
                     <button
                       type="button"
@@ -300,7 +300,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="nama.staf@gmail.com"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                 />
               </div>
             )}
@@ -316,7 +316,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder={isPasswordMode ? 'Contoh: CS Shift Pagi' : 'Contoh: Andi Pratama'}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
               />
             </div>
 
@@ -331,7 +331,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="0812xxxxxxxx"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
               />
             </div>
 
@@ -352,13 +352,13 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                         ? 'Contoh: Operasional Hub · H 4120 SA'
                         : 'Contoh: Motor Box · H 4120 SA'
                   }
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                 />
               </div>
             )}
 
             {formError && (
-              <p className="text-xs font-medium text-[#E31E24] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+              <p className="text-xs font-medium text-[#C83232] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
                 {formError}
               </p>
             )}
@@ -371,7 +371,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
             <button
               type="submit"
               disabled={submitting}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#0B2265] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#071747] disabled:opacity-60"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#0F3D4C] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0A2C37] disabled:opacity-60"
             >
               <Plus className="w-4 h-4" />
               {submitting ? 'Menyimpan...' : 'Buat Akun User'}
@@ -386,7 +386,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                 onClick={handleSeedStarterTeam}
                 className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
               >
-                <Users className="w-4 h-4 text-[#E31E24]" />
+                <Users className="w-4 h-4 text-[#C83232]" />
                 {seeding ? 'Menyiapkan...' : 'Isi Contoh Tim JNE Salatiga (7 Akun)'}
               </button>
             </div>
@@ -397,7 +397,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
         <section className="xl:col-span-8 rounded-xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-[#0B2265]" />
+              <ShieldCheck className="w-5 h-5 text-[#0F3D4C]" />
               <div>
                 <h2 className="text-sm font-bold text-slate-900">
                   Daftar Akun & Hak Akses ({filteredStaff.length})
@@ -416,7 +416,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Cari nama, email, username..."
-                  className="rounded-lg border border-slate-200 pl-8 pr-3 py-1.5 text-xs w-52 focus:border-[#0B2265] focus:outline-none"
+                  className="rounded-lg border border-slate-200 pl-8 pr-3 py-1.5 text-xs w-52 focus:border-[#0F3D4C] focus:outline-none"
                 />
               </div>
               <select
@@ -461,7 +461,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                           <span className="font-mono tabular-nums">{s.phone}</span>
                         </div>
                       </td>
-                      <td className="py-3 px-4 font-semibold text-[#0B2265]">
+                      <td className="py-3 px-4 font-semibold text-[#0F3D4C]">
                         {ROLE_LABELS[s.role]}
                         {s.vehicleInfo && (
                           <div className="text-[11px] font-normal text-slate-400">
@@ -495,7 +495,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                             <button
                               type="button"
                               onClick={() => handleDelete(s)}
-                              className="p-1.5 rounded-md border border-slate-200 text-[#E31E24] hover:bg-red-50"
+                              className="p-1.5 rounded-md border border-slate-200 text-[#C83232] hover:bg-red-50"
                               title="Hapus Akun"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -603,7 +603,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B2265] px-4 py-2 text-xs font-semibold text-white"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F3D4C] px-4 py-2 text-xs font-semibold text-white"
                 >
                   <Check className="w-3.5 h-3.5" />
                   Simpan Perubahan

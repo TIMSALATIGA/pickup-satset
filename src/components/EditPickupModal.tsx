@@ -100,7 +100,7 @@ export const EditPickupModal: React.FC<EditPickupModalProps> = ({
                 maxLength={FIELD_LIMITS.customerNameMax}
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
               />
             </div>
             <div>
@@ -113,7 +113,7 @@ export const EditPickupModal: React.FC<EditPickupModalProps> = ({
                 maxLength={FIELD_LIMITS.phoneMax}
                 value={customerPhone}
                 onChange={(e) => setCustomerPhone(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
               />
             </div>
           </div>
@@ -128,7 +128,7 @@ export const EditPickupModal: React.FC<EditPickupModalProps> = ({
               maxLength={FIELD_LIMITS.addressMax}
               value={address}
               onChange={(e) => setAddress(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
             />
           </div>
 
@@ -138,7 +138,7 @@ export const EditPickupModal: React.FC<EditPickupModalProps> = ({
               <select
                 value={district}
                 onChange={(e) => handleDistrictChange(e.target.value as SalatigaDistrict)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
               >
                 {(Object.keys(SALATIGA_DISTRICTS) as SalatigaDistrict[]).map((d) => (
                   <option key={d} value={d}>
@@ -155,7 +155,7 @@ export const EditPickupModal: React.FC<EditPickupModalProps> = ({
                 max={9999}
                 value={packageCount}
                 onChange={(e) => setPackageCount(Math.max(1, Number(e.target.value)))}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
               />
             </div>
             <div>
@@ -169,7 +169,7 @@ export const EditPickupModal: React.FC<EditPickupModalProps> = ({
                 max={50000}
                 value={estimatedWeightKg}
                 onChange={(e) => setEstimatedWeightKg(Math.max(0.5, Number(e.target.value)))}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
               />
             </div>
           </div>
@@ -180,7 +180,7 @@ export const EditPickupModal: React.FC<EditPickupModalProps> = ({
               <button
                 type="button"
                 onClick={() => setShowMap((v) => !v)}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B2265] hover:underline"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F3D4C] hover:underline"
               >
                 <MapPin className="w-3.5 h-3.5" />
                 {showMap ? 'Tutup Peta' : 'Ubah Pin di Peta'}
@@ -210,11 +210,11 @@ export const EditPickupModal: React.FC<EditPickupModalProps> = ({
               maxLength={FIELD_LIMITS.notesMax}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
             />
           </div>
 
-          {error && <p className="text-xs text-[#E31E24] font-medium">{error}</p>}
+          {error && <p className="text-xs text-[#C83232] font-medium">{error}</p>}
 
           <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
             <button
@@ -227,7 +227,7 @@ export const EditPickupModal: React.FC<EditPickupModalProps> = ({
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B2265] px-4 py-2 text-xs font-semibold text-white hover:bg-[#071747] disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F3D4C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0A2C37] disabled:opacity-60"
             >
               <Save className="w-3.5 h-3.5" />
               {submitting ? 'Menyimpan...' : 'Simpan Perubahan'}

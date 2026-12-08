@@ -312,7 +312,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
           <button
             type="button"
             onClick={handleStartShift}
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#0B2265] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#071747] transition-colors whitespace-nowrap shrink-0"
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F3D4C] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0A2C37] transition-colors whitespace-nowrap shrink-0"
           >
             <Play className="w-4 h-4" />
             Start
@@ -378,7 +378,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
             onClick={() => setActiveTab(t.id)}
             className={`rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
               activeTab === t.id
-                ? 'bg-[#0B2265] text-white'
+                ? 'bg-[#0F3D4C] text-white'
                 : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
             }`}
           >
@@ -413,7 +413,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                 >
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-mono font-bold text-[#0B2265] tabular-nums">
+                      <span className="font-mono font-bold text-[#0F3D4C] tabular-nums">
                         {p.ticketCode}
                       </span>
                       <span className={`font-bold ${meta.textClass}`}>{meta.label}</span>
@@ -427,7 +427,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                     </div>
 
                     <div className="flex items-start gap-2 text-xs text-slate-700 bg-slate-50 rounded-xl p-3 border border-slate-100">
-                      <MapPin className="w-4 h-4 text-[#E31E24] shrink-0 mt-0.5" />
+                      <MapPin className="w-4 h-4 text-[#C83232] shrink-0 mt-0.5" />
                       <span className="leading-relaxed">{p.address}</span>
                     </div>
 
@@ -444,7 +444,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                         rel="noopener noreferrer"
                         className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50"
                       >
-                        <Navigation className="w-4 h-4 text-[#0B2265]" />
+                        <Navigation className="w-4 h-4 text-[#0F3D4C]" />
                         Rute Maps
                         <ExternalLink className="w-3 h-3 text-slate-400" />
                       </a>
@@ -472,7 +472,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                         type="button"
                         disabled={!hasStarted || submitting}
                         onClick={() => handleQuickStep(p, 'on_the_way')}
-                        className="w-full min-h-[48px] rounded-xl bg-[#0B2265] text-sm font-bold text-white hover:bg-[#071747] disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                        className="w-full min-h-[48px] rounded-xl bg-[#0F3D4C] text-sm font-bold text-white hover:bg-[#0A2C37] disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
                       >
                         Berangkat Menuju Lokasi
                       </button>
@@ -483,7 +483,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                         type="button"
                         disabled={!hasStarted || submitting}
                         onClick={() => handleQuickStep(p, 'arrived')}
-                        className="w-full min-h-[48px] rounded-xl bg-[#0B2265] text-sm font-bold text-white hover:bg-[#071747] disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                        className="w-full min-h-[48px] rounded-xl bg-[#0F3D4C] text-sm font-bold text-white hover:bg-[#0A2C37] disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
                       >
                         Tandai Tiba di Lokasi
                       </button>
@@ -503,7 +503,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                         type="button"
                         disabled={!hasStarted || submitting}
                         onClick={() => openProofSheet({ kind: 'failed', pickup: p })}
-                        className="min-h-[46px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#E31E24] px-3 text-xs font-bold text-white hover:bg-[#C8191E] disabled:opacity-45 disabled:cursor-not-allowed"
+                        className="min-h-[46px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#C83232] px-3 text-xs font-bold text-white hover:bg-[#A82424] disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <AlertCircle className="w-4 h-4" />
                         Gagal (Foto)
@@ -584,7 +584,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
       {activeTab === 'account' && (
         <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-full bg-[#0B2265] text-white flex items-center justify-center font-bold">
+            <div className="w-12 h-12 rounded-full bg-[#0F3D4C] text-white flex items-center justify-center font-bold">
               {currentUser.displayName.slice(0, 2).toUpperCase()}
             </div>
             <div>
@@ -648,7 +648,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                     value={mismatchNote}
                     onChange={(e) => setMismatchNote(e.target.value)}
                     placeholder="Contoh: Alamat masuk wilayah Tingkir Tengah, bukan area Sidorejo"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:border-[#0B2265] focus:outline-none"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:border-[#0F3D4C] focus:outline-none"
                   />
                 </div>
               ) : (
@@ -661,7 +661,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                       <select
                         value={failureReason}
                         onChange={(e) => setFailureReason(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-[#0B2265] focus:outline-none"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-[#0F3D4C] focus:outline-none"
                       >
                         {FAILURE_REASONS.map((r) => (
                           <option key={r} value={r}>
@@ -687,7 +687,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                         />
                       ) : (
                         <div className="text-center">
-                          <Camera className="w-7 h-7 text-[#0B2265] mx-auto mb-1.5" />
+                          <Camera className="w-7 h-7 text-[#0F3D4C] mx-auto mb-1.5" />
                           <span className="text-xs font-semibold text-slate-700">
                             Ketuk untuk Ambil Foto / Pilih Galeri
                           </span>
@@ -713,14 +713,14 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                       value={proofNote}
                       onChange={(e) => setProofNote(e.target.value)}
                       placeholder="Contoh: 6 koli diterima dalam kondisi segel rapi"
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:border-[#0B2265] focus:outline-none"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:border-[#0F3D4C] focus:outline-none"
                     />
                   </div>
                 </>
               )}
 
               {actionError && (
-                <p className="text-xs font-medium text-[#E31E24] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                <p className="text-xs font-medium text-[#C83232] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
                   {actionError}
                 </p>
               )}
@@ -728,7 +728,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#0B2265] text-sm font-bold text-white hover:bg-[#071747] disabled:opacity-60"
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F3D4C] text-sm font-bold text-white hover:bg-[#0A2C37] disabled:opacity-60"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 {submitting ? 'Menyimpan...' : 'Kirim Validasi Sekarang'}
@@ -757,7 +757,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex flex-col items-center justify-center min-h-[44px] ${
-                  active ? 'text-[#E31E24]' : 'text-slate-500'
+                  active ? 'text-[#C83232]' : 'text-slate-500'
                 }`}
               >
                 <Icon className="w-5 h-5" />

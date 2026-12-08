@@ -217,7 +217,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
       {mismatchPickups.length > 0 && (
         <div className="rounded-xl border border-orange-200 bg-orange-50 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <AlertTriangle className="w-5 h-5 text-[#E31E24] shrink-0" />
+            <AlertTriangle className="w-5 h-5 text-[#C83232] shrink-0" />
             <div className="text-sm text-orange-950">
               <strong className="tabular-nums">{mismatchPickups.length} tugas pickup</strong>{' '}
               dilaporkan bukan area kurir. Segera lakukan penugasan ulang ke kurir zona sesuai.
@@ -226,7 +226,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setStatusFilter('mismatch')}
-            className="rounded-lg bg-[#E31E24] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#C8191E] whitespace-nowrap"
+            className="rounded-lg bg-[#C83232] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#A82424] whitespace-nowrap"
           >
             Tampilkan Tugas Alih Area
           </button>
@@ -238,7 +238,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
         <section className="xl:col-span-5 rounded-xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <MessageSquarePlus className="w-5 h-5 text-[#0B2265]" />
+              <MessageSquarePlus className="w-5 h-5 text-[#0F3D4C]" />
               <div>
                 <h2 className="text-sm font-bold text-slate-900">
                   Input Pickup Request (WhatsApp)
@@ -253,7 +253,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
               onClick={() => handleParseWhatsApp(SAMPLE_WHATSAPP_TEMPLATE)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
             >
-              <ClipboardPaste className="w-3.5 h-3.5 text-[#0B2265]" />
+              <ClipboardPaste className="w-3.5 h-3.5 text-[#0F3D4C]" />
               Contoh WA
             </button>
           </div>
@@ -269,7 +269,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                 value={rawWhatsappText}
                 onChange={(e) => handleParseWhatsApp(e.target.value)}
                 placeholder="Tempel chat WhatsApp dari pelanggan di sini — Nama, No WA, Alamat, Kecamatan, Koli, dan Catatan akan terisi otomatis..."
-                className="w-full rounded-lg border border-slate-300 bg-slate-50/70 px-3 py-2 text-xs text-slate-900 focus:border-[#0B2265] focus:bg-white focus:outline-none leading-relaxed"
+                className="w-full rounded-lg border border-slate-300 bg-slate-50/70 px-3 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:bg-white focus:outline-none leading-relaxed"
               />
             </div>
 
@@ -285,7 +285,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
                   placeholder="Contoh: Toko Batik Merbabu"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                 />
               </div>
               <div>
@@ -299,7 +299,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
                   placeholder="0812xxxxxxxx"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                 />
               </div>
             </div>
@@ -315,7 +315,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="Jl. / Gang / No. Rumah / Patokan lokasi"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
               />
             </div>
 
@@ -327,7 +327,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                 <select
                   value={district}
                   onChange={(e) => handleDistrictChange(e.target.value as SalatigaDistrict)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                 >
                   {(Object.keys(SALATIGA_DISTRICTS) as SalatigaDistrict[]).map((d) => (
                     <option key={d} value={d}>
@@ -346,7 +346,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                   max={9999}
                   value={packageCount}
                   onChange={(e) => setPackageCount(Math.max(1, Number(e.target.value)))}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                 />
               </div>
               <div>
@@ -360,7 +360,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                   max={50000}
                   value={estimatedWeightKg}
                   onChange={(e) => setEstimatedWeightKg(Math.max(0.5, Number(e.target.value)))}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                 />
               </div>
             </div>
@@ -373,7 +373,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowMapPicker((v) => !v)}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B2265] hover:underline"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F3D4C] hover:underline"
                 >
                   <MapPin className="w-3.5 h-3.5" />
                   {showMapPicker ? 'Tutup Peta' : 'Pilih Titik di Peta'}
@@ -406,7 +406,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                 required
                 value={selectedCourierId}
                 onChange={(e) => setSelectedCourierId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
               >
                 <option value="">-- Pilih Rider / Driver Bertugas --</option>
                 {activeCouriers.map((c) => {
@@ -432,12 +432,12 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Jam buka toko, akses gang, atau instruksi khusus"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
               />
             </div>
 
             {formError && (
-              <p className="text-xs font-medium text-[#E31E24] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+              <p className="text-xs font-medium text-[#C83232] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
                 {formError}
               </p>
             )}
@@ -445,7 +445,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
             <button
               type="submit"
               disabled={submitting}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#E31E24] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#C8191E] disabled:opacity-60 transition-colors"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#C83232] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#A82424] disabled:opacity-60 transition-colors"
             >
               <Send className="w-4 h-4" />
               {submitting ? 'Mengirim ke Kurir...' : 'Buat Tiket & Kirim Notifikasi Kurir'}
@@ -515,7 +515,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Cari tiket / pelanggan..."
-                    className="rounded-lg border border-slate-200 pl-8 pr-3 py-1.5 text-xs text-slate-800 focus:border-[#0B2265] focus:outline-none w-48"
+                    className="rounded-lg border border-slate-200 pl-8 pr-3 py-1.5 text-xs text-slate-800 focus:border-[#0F3D4C] focus:outline-none w-48"
                   />
                 </div>
                 <select
@@ -523,7 +523,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                   onChange={(e) =>
                     setStatusFilter(e.target.value as 'all' | 'mismatch' | PickupStatus)
                   }
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-[#0B2265] focus:outline-none"
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
                 >
                   <option value="all">Semua Status</option>
                   <option value="mismatch">Butuh Alih Area ({mismatchPickups.length})</option>
@@ -571,7 +571,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                           {p.address} · Kurir: {p.assignedCourierName}
                         </div>
                         {p.areaMismatchNote && (
-                          <div className="text-xs font-medium text-[#E31E24] mt-1">
+                          <div className="text-xs font-medium text-[#C83232] mt-1">
                             Bukan area: {p.areaMismatchNote}
                           </div>
                         )}
@@ -594,7 +594,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                             onClick={() => onRequestReassign(p)}
                             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                               p.status === 'reassigned_needed'
-                                ? 'bg-[#E31E24] text-white hover:bg-[#C8191E]'
+                                ? 'bg-[#C83232] text-white hover:bg-[#A82424]'
                                 : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
                             }`}
                           >

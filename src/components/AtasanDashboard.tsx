@@ -340,19 +340,19 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
     <div className="space-y-6">
       {/* Main Monitoring Sheet Container */}
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        {/* Top Corporate Letterhead Header (Seamless white surface matching JNE logo) */}
-        <div className="bg-white px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4 border-b-4 border-[#0B2265]">
+        {/* Top Corporate Letterhead Header (Brushed Glacier surface for crisp transparent logo visibility) */}
+        <div className="bg-gradient-to-r from-[#E5ECF1] to-[#EEF3F6] px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4 border-b-2 border-[#0F3D4C]">
           <div className="flex items-center gap-4 sm:gap-5">
             <img
-              src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
+              src="/assets/aistudio/jne-salatiga-transparent_af4b1533.png"
               alt="JNE Express Salatiga"
               className="h-14 sm:h-16 lg:h-20 w-auto object-contain shrink-0"
             />
-            <div className="border-l-2 border-slate-200 pl-4">
-              <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-[#0B2265]">
+            <div className="space-y-0.5">
+              <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-[#0F3D4C]">
                 Dashboard Monitoring Order Pickup
               </h1>
-              <span className="text-xs text-slate-600 font-mono tabular-nums">
+              <span className="text-xs text-[#345463] font-mono tabular-nums">
                 Cabang Salatiga ·{' '}
                 {showAllDates ? 'Semua Tanggal' : formatIndoDate(selectedDate)}
               </span>
@@ -364,7 +364,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
               <button
                 type="button"
                 onClick={onOpenCreateOrder}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#E31E24] px-3 py-2 text-xs font-bold text-white hover:bg-[#C8191E] whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#C83232] px-3 py-2 text-xs font-bold text-white hover:bg-[#A82424] whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Buat Order Baru
@@ -373,7 +373,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
             <button
               type="button"
               onClick={handleDownloadDashboardReport}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B2265] px-3 py-2 text-xs font-bold text-white hover:bg-[#071747] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F3D4C] px-3 py-2 text-xs font-bold text-white hover:bg-[#0A2C37] whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
               Unduh Laporan CSV
@@ -381,7 +381,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#B8C7D2] bg-white px-3 py-2 text-xs font-semibold text-[#0F2936] hover:bg-slate-50 whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
               Cetak
@@ -398,7 +398,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
                   htmlFor="dashboard-monitoring-date"
                   className="text-xs font-bold text-slate-900 inline-flex items-center gap-1.5"
                 >
-                  <Calendar className="w-4 h-4 text-[#0B2265]" />
+                  <Calendar className="w-4 h-4 text-[#0F3D4C]" />
                   Tanggal Monitoring
                 </label>
                 <input
@@ -412,7 +412,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
                       setShowAllDates(false);
                     }
                   }}
-                  className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold font-mono tabular-nums text-slate-900 focus:border-[#0B2265] focus:outline-none disabled:opacity-50"
+                  className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold font-mono tabular-nums text-slate-900 focus:border-[#0F3D4C] focus:outline-none disabled:opacity-50"
                 />
                 {!showAllDates && selectedDate !== todayKey && (
                   <button
@@ -434,7 +434,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
                     <button
                       type="button"
                       onClick={() => setSelectedDate(latestAvailableDate)}
-                      className="ml-2 not-italic font-semibold text-[#0B2265] underline hover:text-[#E31E24] print:hidden"
+                      className="ml-2 not-italic font-semibold text-[#0F3D4C] underline hover:text-[#C83232] print:hidden"
                     >
                       Lihat data terakhir ({formatIndoDate(latestAvailableDate)})
                     </button>
@@ -448,7 +448,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
                 onClick={() => setShowAllDates(false)}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                   !showAllDates
-                    ? 'bg-white text-[#0B2265] shadow-xs'
+                    ? 'bg-white text-[#0F3D4C] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -459,7 +459,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
                 onClick={() => setShowAllDates(true)}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                   showAllDates
-                    ? 'bg-white text-[#0B2265] shadow-xs'
+                    ? 'bg-white text-[#0F3D4C] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -470,56 +470,56 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
 
           {/* 6 KPI Metric Pairs */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            <div className="grid grid-cols-2 rounded-lg overflow-hidden border border-blue-200/80">
-              <div className="bg-[#2F5597] px-3.5 py-3 flex items-center justify-center text-center text-xs font-bold text-white">
+            <div className="grid grid-cols-2 rounded-lg overflow-hidden border border-[#C3D5DC]">
+              <div className="bg-[#1D5668] px-3.5 py-3 flex items-center justify-center text-center text-xs font-bold text-white">
                 Total Order
               </div>
-              <div className="bg-[#DCE6F5] px-3.5 py-3 flex items-center justify-center text-xl font-extrabold font-mono tabular-nums text-[#0B2265]">
+              <div className="bg-[#E2EDF1] px-3.5 py-3 flex items-center justify-center text-xl font-extrabold font-mono tabular-nums text-[#0F3D4C]">
                 {summary.total}
               </div>
             </div>
 
-            <div className="grid grid-cols-2 rounded-lg overflow-hidden border border-blue-200/80">
-              <div className="bg-[#2F5597] px-3.5 py-3 flex items-center justify-center text-center text-xs font-bold text-white">
+            <div className="grid grid-cols-2 rounded-lg overflow-hidden border border-[#C3D5DC]">
+              <div className="bg-[#1D5668] px-3.5 py-3 flex items-center justify-center text-center text-xs font-bold text-white">
                 Sudah Terambil
               </div>
-              <div className="bg-[#DCE6F5] px-3.5 py-3 flex items-center justify-center text-xl font-extrabold font-mono tabular-nums text-emerald-800">
+              <div className="bg-[#E2EDF1] px-3.5 py-3 flex items-center justify-center text-xl font-extrabold font-mono tabular-nums text-emerald-800">
                 {summary.pickedUp}
               </div>
             </div>
 
-            <div className="grid grid-cols-2 rounded-lg overflow-hidden border border-blue-200/80">
-              <div className="bg-[#2F5597] px-3.5 py-3 flex items-center justify-center text-center text-xs font-bold text-white">
+            <div className="grid grid-cols-2 rounded-lg overflow-hidden border border-[#C3D5DC]">
+              <div className="bg-[#1D5668] px-3.5 py-3 flex items-center justify-center text-center text-xs font-bold text-white">
                 Belum Diambil
               </div>
-              <div className="bg-[#DCE6F5] px-3.5 py-3 flex items-center justify-center text-xl font-extrabold font-mono tabular-nums text-amber-800">
+              <div className="bg-[#E2EDF1] px-3.5 py-3 flex items-center justify-center text-xl font-extrabold font-mono tabular-nums text-amber-800">
                 {summary.notPickedUp}
               </div>
             </div>
 
-            <div className="grid grid-cols-2 rounded-lg overflow-hidden border border-blue-200/80">
-              <div className="bg-[#2F5597] px-3.5 py-3 flex items-center justify-center text-center text-xs font-bold text-white">
+            <div className="grid grid-cols-2 rounded-lg overflow-hidden border border-[#C3D5DC]">
+              <div className="bg-[#1D5668] px-3.5 py-3 flex items-center justify-center text-center text-xs font-bold text-white">
                 Gagal Pickup
               </div>
-              <div className="bg-[#DCE6F5] px-3.5 py-3 flex items-center justify-center text-xl font-extrabold font-mono tabular-nums text-[#E31E24]">
+              <div className="bg-[#E2EDF1] px-3.5 py-3 flex items-center justify-center text-xl font-extrabold font-mono tabular-nums text-[#C83232]">
                 {summary.failed}
               </div>
             </div>
 
-            <div className="grid grid-cols-2 rounded-lg overflow-hidden border border-blue-200/80">
-              <div className="bg-[#2F5597] px-3.5 py-3 flex items-center justify-center text-center text-xs font-bold text-white">
+            <div className="grid grid-cols-2 rounded-lg overflow-hidden border border-[#C3D5DC]">
+              <div className="bg-[#1D5668] px-3.5 py-3 flex items-center justify-center text-center text-xs font-bold text-white">
                 Achievement
               </div>
-              <div className="bg-[#DCE6F5] px-3.5 py-3 flex items-center justify-center text-xl font-extrabold font-mono tabular-nums text-[#0B2265]">
+              <div className="bg-[#E2EDF1] px-3.5 py-3 flex items-center justify-center text-xl font-extrabold font-mono tabular-nums text-[#0F3D4C]">
                 {summary.achievementPct.toFixed(1)}%
               </div>
             </div>
 
-            <div className="grid grid-cols-2 rounded-lg overflow-hidden border border-blue-200/80">
-              <div className="bg-[#2F5597] px-3.5 py-3 flex items-center justify-center text-center text-xs font-bold text-white leading-tight">
+            <div className="grid grid-cols-2 rounded-lg overflow-hidden border border-[#C3D5DC]">
+              <div className="bg-[#1D5668] px-3.5 py-3 flex items-center justify-center text-center text-xs font-bold text-white leading-tight">
                 Total Estimasi Paket
               </div>
-              <div className="bg-[#DCE6F5] px-3.5 py-3 flex items-center justify-center text-xl font-extrabold font-mono tabular-nums text-[#0B2265]">
+              <div className="bg-[#E2EDF1] px-3.5 py-3 flex items-center justify-center text-xl font-extrabold font-mono tabular-nums text-[#0F3D4C]">
                 {summary.totalPackages}
               </div>
             </div>
@@ -528,13 +528,13 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
           {/* Middle Split: Rekap per Kurir Table + Order per Kurir Chart */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
             <div className="xl:col-span-7 rounded-lg border border-slate-300 overflow-hidden flex flex-col">
-              <div className="bg-[#0B2265] px-4 py-2.5 text-xs font-bold text-white tracking-tight">
+              <div className="bg-[#0F3D4C] px-4 py-2.5 text-xs font-bold text-white tracking-tight">
                 Rekap per Kurir / Driver
               </div>
               <div className="overflow-x-auto flex-1">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="bg-[#4472C4] text-white text-[11px] font-semibold">
+                    <tr className="bg-[#2E6F83] text-white text-[11px] font-semibold">
                       <th className="py-2.5 px-4">Nama Kurir</th>
                       <th className="py-2.5 px-3 text-right">Total Order</th>
                       <th className="py-2.5 px-3 text-right">Terambil</th>
@@ -560,8 +560,8 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
                             onMouseLeave={() => setHoveredCourierKey(null)}
                             className={`transition-colors ${
                               isHovered
-                                ? 'bg-blue-50'
-                                : 'odd:bg-white even:bg-[#F3F6FB] hover:bg-blue-50/60'
+                                ? 'bg-[#E2EDF1]/70'
+                                : 'odd:bg-white even:bg-[#F2F7F9] hover:bg-[#E2EDF1]/50'
                             }`}
                           >
                             <td className="py-2.5 px-4">
@@ -577,10 +577,10 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
                             <td className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-700">
                               {row.belum}
                             </td>
-                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#E31E24]">
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#C83232]">
                               {row.gagal}
                             </td>
-                            <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-[#0B2265]">
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-[#0F3D4C]">
                               {row.achievement.toFixed(1)}%
                             </td>
                           </tr>
@@ -590,7 +590,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
                   </tbody>
                   {courierRecap.length > 0 && (
                     <tfoot>
-                      <tr className="bg-[#DCE6F5] border-t-2 border-blue-300 text-xs font-extrabold text-[#0B2265]">
+                      <tr className="bg-[#E2EDF1] border-t-2 border-[#A4C1CC] text-xs font-extrabold text-[#0F3D4C]">
                         <td className="py-2.5 px-4">Total</td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                           {summary.total}
@@ -601,7 +601,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-800">
                           {summary.notPickedUp}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#E31E24]">
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#C83232]">
                           {summary.failed}
                         </td>
                         <td className="py-2.5 px-4 text-right font-mono tabular-nums">
@@ -754,7 +754,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden print:hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Navigation className="w-4 h-4 text-[#E31E24]" />
+            <Navigation className="w-4 h-4 text-[#C83232]" />
             <div>
               <h2 className="text-sm font-bold text-slate-900">
                 Live Tracking Armada & Titik Pickup
@@ -764,7 +764,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
               </p>
             </div>
           </div>
-          <span className="text-xs font-mono font-semibold tabular-nums text-[#0B2265]">
+          <span className="text-xs font-mono font-semibold tabular-nums text-[#0F3D4C]">
             {activeLiveLocations.length} Armada Live Aktif
           </span>
         </div>
@@ -782,7 +782,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
           <div className="xl:col-span-4 rounded-xl border border-slate-200 bg-slate-50/60 overflow-hidden flex flex-col">
             <div className="px-4 py-3 border-b border-slate-200 bg-white text-xs font-bold text-slate-900 flex items-center justify-between">
               <span>Status Live Rider & Driver</span>
-              <MapPin className="w-3.5 h-3.5 text-[#0B2265]" />
+              <MapPin className="w-3.5 h-3.5 text-[#0F3D4C]" />
             </div>
             <div className="divide-y divide-slate-200 overflow-y-auto max-h-[312px]">
               {courierRecap.length === 0 ? (
@@ -821,7 +821,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
                       <button
                         type="button"
                         onClick={() => onSelectPickup(row.activeTask!)}
-                        className="text-[11px] font-semibold text-[#0B2265] hover:underline text-left"
+                        className="text-[11px] font-semibold text-[#0F3D4C] hover:underline text-left"
                       >
                         Tugas aktif: {row.activeTask.ticketCode} ({row.activeTask.customerName})
                       </button>
@@ -849,7 +849,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
             <button
               type="button"
               onClick={onOpenCreateOrder}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B2265] hover:bg-slate-50 print:hidden"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#0F3D4C] hover:bg-slate-50 print:hidden"
             >
               <Plus className="w-3.5 h-3.5" />
               Input Order Baru

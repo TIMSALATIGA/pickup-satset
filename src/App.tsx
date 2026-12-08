@@ -353,14 +353,14 @@ export default function App() {
 
   if (authStatus === 'loading') {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-white">
+      <div className="min-h-screen flex items-center justify-center bg-[#E5ECF1]">
         <div className="text-center space-y-3">
           <img
-            src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
+            src="/assets/aistudio/jne-salatiga-transparent_af4b1533.png"
             alt="JNE Express Salatiga"
             className="h-24 sm:h-28 w-auto object-contain mx-auto"
           />
-          <p className="text-xs font-semibold text-slate-600">
+          <p className="text-xs font-semibold text-[#0F3D4C]">
             Menyiapkan Sistem Monitoring JNE Salatiga...
           </p>
         </div>
@@ -370,20 +370,20 @@ export default function App() {
 
   if (authStatus === 'signed_out') {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-6">
+      <div className="min-h-screen bg-[#F4F7F9] flex flex-col justify-center items-center p-6">
         <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white overflow-hidden">
-          <div className="bg-white px-8 pt-7 pb-5 flex justify-center">
+          <div className="bg-gradient-to-b from-[#E5ECF1] to-[#D8E3EB] px-8 pt-7 pb-5 flex justify-center">
             <img
-              src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
+              src="/assets/aistudio/jne-salatiga-transparent_af4b1533.png"
               alt="JNE Express Salatiga"
               className="h-28 sm:h-32 w-auto object-contain"
             />
           </div>
-          <div className="bg-[#0B2265] px-7 py-3.5 text-white text-center border-t-4 border-[#E31E24]">
+          <div className="bg-[#0F3D4C] px-7 py-3.5 text-white text-center border-t-2 border-[#C83232]">
             <div className="text-sm font-extrabold tracking-tight">
               Pickup Command Center
             </div>
-            <p className="mt-1 text-[11px] text-blue-100 leading-relaxed">
+            <p className="mt-1 text-[11px] text-slate-200 leading-relaxed">
               Portal operasional internal tim JNE Express Cabang Salatiga untuk monitoring pickup
               request, pelacakan GPS armada, dan validasi bukti penjemputan.
             </p>
@@ -399,7 +399,7 @@ export default function App() {
                 }}
                 className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors ${
                   loginTab === 'google'
-                    ? 'bg-white text-[#0B2265] shadow-xs'
+                    ? 'bg-white text-[#0F3D4C] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -413,7 +413,7 @@ export default function App() {
                 }}
                 className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors ${
                   loginTab === 'dispatcher'
-                    ? 'bg-white text-[#0B2265] shadow-xs'
+                    ? 'bg-white text-[#0F3D4C] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -440,7 +440,7 @@ export default function App() {
                 </div>
 
                 {loginError && (
-                  <p className="text-xs text-[#E31E24] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                  <p className="text-xs text-[#C83232] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
                     {loginError}
                   </p>
                 )}
@@ -448,7 +448,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleGoogleLogin}
-                  className="w-full min-h-[48px] rounded-xl bg-[#E31E24] px-4 py-3 text-sm font-bold text-white hover:bg-[#C8191E] transition-colors"
+                  className="w-full min-h-[48px] rounded-xl bg-[#C83232] px-4 py-3 text-sm font-bold text-white hover:bg-[#A82424] transition-colors"
                 >
                   Masuk dengan Akun Google
                 </button>
@@ -470,7 +470,7 @@ export default function App() {
                     value={dispatcherUsername}
                     onChange={(e) => setDispatcherUsername(e.target.value)}
                     placeholder="Contoh: cs.pagi"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-mono text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-mono text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                   />
                 </div>
 
@@ -485,7 +485,7 @@ export default function App() {
                       value={dispatcherPassword}
                       onChange={(e) => setDispatcherPassword(e.target.value)}
                       placeholder="Masukkan password"
-                      className="w-full rounded-lg border border-slate-300 pl-3 pr-10 py-2.5 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+                      className="w-full rounded-lg border border-slate-300 pl-3 pr-10 py-2.5 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                     />
                     <button
                       type="button"
@@ -502,7 +502,7 @@ export default function App() {
                 </div>
 
                 {loginError && (
-                  <p className="text-xs text-[#E31E24] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                  <p className="text-xs text-[#C83232] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
                     {loginError}
                   </p>
                 )}
@@ -510,7 +510,7 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={signingInPassword}
-                  className="w-full min-h-[48px] rounded-xl bg-[#0B2265] px-4 py-3 text-sm font-bold text-white hover:bg-[#071747] disabled:opacity-60 transition-colors"
+                  className="w-full min-h-[48px] rounded-xl bg-[#0F3D4C] px-4 py-3 text-sm font-bold text-white hover:bg-[#0A2C37] disabled:opacity-60 transition-colors"
                 >
                   {signingInPassword ? 'Memeriksa Akses...' : 'Masuk Pickup Dispatcher'}
                 </button>
@@ -529,9 +529,9 @@ export default function App() {
 
   if (authStatus === 'uninvited' || authStatus === 'inactive') {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#F4F7F9] flex items-center justify-center p-6">
         <div className="max-w-md w-full rounded-2xl border border-slate-200 bg-white p-7 space-y-4">
-          <div className="flex items-center gap-3 text-[#E31E24]">
+          <div className="flex items-center gap-3 text-[#C83232]">
             <Shield className="w-6 h-6 shrink-0" />
             <h2 className="text-lg font-bold text-slate-900">
               {authStatus === 'inactive' ? 'Akun Dinonaktifkan' : 'Akun Belum Terdaftar'}
@@ -546,7 +546,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleLogout}
-            className="w-full rounded-xl bg-[#0B2265] py-2.5 text-sm font-semibold text-white hover:bg-[#071747]"
+            className="w-full rounded-xl bg-[#0F3D4C] py-2.5 text-sm font-semibold text-white hover:bg-[#0A2C37]"
           >
             Keluar & Gunakan Akun Lain
           </button>
@@ -561,22 +561,22 @@ export default function App() {
     WORKSPACE_NAV.find((n) => n.id === activeView) || WORKSPACE_NAV[0];
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+    <div className="min-h-screen bg-[#F4F7F9] text-slate-900 flex flex-col">
       <div className="flex-1 flex">
-        {/* Desktop Sidebar (Navy JNE with seamless white brand header) */}
-        <aside className="hidden lg:flex lg:w-72 lg:flex-col bg-[#0B2265] text-white shrink-0 print:hidden">
-          <div className="bg-white px-5 pt-5 pb-4 border-b-4 border-[#E31E24] text-center">
+        {/* Desktop Sidebar (Architectural Glacier & Brushed Steel-Mist for crisp transparent logo visibility) */}
+        <aside className="hidden lg:flex lg:w-72 lg:flex-col bg-gradient-to-b from-[#E5ECF1] to-[#D4E0E8] text-slate-900 border-r border-[#C3D1DB] shrink-0 print:hidden">
+          <div className="px-5 pt-6 pb-4 border-b border-[#C3D1DB]/80 text-center">
             <img
-              src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
+              src="/assets/aistudio/jne-salatiga-transparent_af4b1533.png"
               alt="JNE Express Salatiga"
               className="w-full h-auto max-h-28 object-contain mx-auto"
             />
-            <div className="mt-2 pt-2 border-t border-slate-100 text-[11px] font-bold text-[#0B2265] tracking-widest uppercase">
+            <div className="mt-2.5 pt-2 border-t border-[#C3D1DB]/70 text-[11px] font-bold text-[#0F3D4C] tracking-wider">
               Pickup Command Center
             </div>
           </div>
 
-          <nav className="flex-1 px-3 py-4 space-y-1">
+          <nav className="flex-1 px-3.5 py-4 space-y-1.5">
             {allowedNavItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeView === item.id;
@@ -585,10 +585,10 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveView(item.id)}
-                  className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                  className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors whitespace-nowrap ${
                     isActive
-                      ? 'bg-[#E31E24] text-white font-semibold'
-                      : 'text-blue-100 hover:bg-white/10'
+                      ? 'bg-[#0F3D4C] text-white font-semibold shadow-xs'
+                      : 'text-[#1E3440] font-medium hover:bg-white/65 hover:text-[#0F3D4C]'
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
@@ -598,17 +598,17 @@ export default function App() {
             })}
           </nav>
 
-          <div className="p-4 border-t border-white/10 space-y-3">
+          <div className="p-4 border-t border-[#C3D1DB]/80 space-y-3">
             <div className="text-xs">
-              <div className="font-semibold text-white truncate">{profile.displayName}</div>
-              <div className="text-[11px] text-blue-200 truncate">
+              <div className="font-bold text-[#0F2936] truncate">{profile.displayName}</div>
+              <div className="text-[11px] font-medium text-[#42606E] truncate">
                 {ROLE_LABELS[profile.role]}
               </div>
             </div>
             <button
               type="button"
               onClick={handleLogout}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-white/20 bg-white/5 px-3 py-2 text-xs font-semibold text-white hover:bg-white/10"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#B8C7D2] bg-white/75 px-3 py-2 text-xs font-semibold text-[#0F2936] hover:bg-white transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
               Keluar
@@ -622,11 +622,11 @@ export default function App() {
           <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 lg:px-8 h-14 flex items-center justify-between gap-4 print:hidden">
             <div className="flex items-center gap-3 min-w-0">
               <img
-                src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
+                src="/assets/aistudio/jne-salatiga-transparent_af4b1533.png"
                 alt="JNE Express Salatiga"
-                className="lg:hidden h-9 w-auto object-contain shrink-0"
+                className="lg:hidden h-10 w-auto object-contain shrink-0"
               />
-              <span className="hidden lg:inline text-sm font-bold text-slate-900 whitespace-nowrap">
+              <span className="hidden lg:inline text-sm font-bold text-[#0F3D4C] whitespace-nowrap">
                 {currentNavMeta.label}
               </span>
               <span className="hidden sm:inline text-xs text-slate-400" aria-hidden="true">
@@ -669,7 +669,7 @@ export default function App() {
                   onClick={() => setActiveView(item.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 ${
                     activeView === item.id
-                      ? 'bg-[#0B2265] text-white'
+                      ? 'bg-[#0F3D4C] text-white'
                       : 'bg-slate-100 text-slate-700'
                   }`}
                 >

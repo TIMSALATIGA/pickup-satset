@@ -4,16 +4,16 @@
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --color-jne-navy: #0B2265;
-  --color-jne-navy-dark: #071747;
-  --color-jne-red: #E31E24;
-  --color-jne-red-hover: #C8191E;
+  --color-brand-primary: #0F3D4C;
+  --color-brand-primary-dark: #0A2C37;
+  --color-brand-accent: #C83232;
+  --color-brand-accent-hover: #A82424;
 }
 
 @layer base {
   body {
     font-family: var(--font-sans);
-    background-color: #F8FAFC;
+    background-color: #F4F7F9;
     color: #0F172A;
   }
 

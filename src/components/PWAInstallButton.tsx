@@ -19,7 +19,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
       <button
         type="button"
         onClick={install}
-        className="inline-flex items-center gap-2 rounded-lg bg-[#E31E24] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#C8191E] transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+        className="inline-flex items-center gap-2 rounded-lg bg-[#C83232] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#A82424] transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
       >
         <Download className="w-4 h-4 shrink-0" />
         <span>{compact ? 'Install App' : 'Install Aplikasi Android'}</span>
@@ -34,7 +34,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
         onClick={() => setShowGuide(true)}
         className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
       >
-        <Smartphone className="w-4 h-4 shrink-0 text-[#0B2265]" />
+        <Smartphone className="w-4 h-4 shrink-0 text-[#0F3D4C]" />
         <span>{compact ? 'Panduan HP' : 'Pasang di HP'}</span>
       </button>
 
@@ -63,7 +63,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
             <button
               type="button"
               onClick={() => setShowGuide(false)}
-              className="mt-5 w-full rounded-xl bg-[#0B2265] py-2.5 text-sm font-semibold text-white hover:bg-[#071747] transition-colors"
+              className="mt-5 w-full rounded-xl bg-[#0F3D4C] py-2.5 text-sm font-semibold text-white hover:bg-[#0A2C37] transition-colors"
             >
               Mengerti
             </button>

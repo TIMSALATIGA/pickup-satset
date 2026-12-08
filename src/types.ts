@@ -238,7 +238,7 @@ export const STATUS_META: Record<
   assigned: {
     label: 'Ditugaskan',
     textClass: 'text-blue-700',
-    mapColor: '#0B2265',
+    mapColor: '#0F3D4C',
   },
   on_the_way: {
     label: 'Menuju Lokasi',
@@ -263,7 +263,7 @@ export const STATUS_META: Record<
   reassigned_needed: {
     label: 'Butuh Alih Area',
     textClass: 'text-orange-700',
-    mapColor: '#E31E24',
+    mapColor: '#C83232',
   },
 };
 

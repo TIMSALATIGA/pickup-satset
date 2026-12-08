@@ -30,7 +30,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
       return (
         <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
           <div className="max-w-md w-full rounded-2xl bg-white border border-slate-200 p-6">
-            <div className="flex items-center gap-3 text-[#E31E24]">
+            <div className="flex items-center gap-3 text-[#C83232]">
               <AlertTriangle className="w-6 h-6 shrink-0" />
               <h2 className="text-lg font-bold text-slate-900">Kendala Sistem</h2>
             </div>
@@ -38,7 +38,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#0B2265] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#071747] transition-colors"
+              className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#0F3D4C] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0A2C37] transition-colors"
             >
               <RotateCcw className="w-4 h-4" />
               Muat Ulang Halaman

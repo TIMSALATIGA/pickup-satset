@@ -40,7 +40,7 @@ function createHubPopup(): HTMLElement {
   wrap.className = 'p-0.5 text-slate-900 min-w-[160px]';
 
   const title = document.createElement('p');
-  title.className = 'text-xs font-bold text-[#0B2265] m-0';
+  title.className = 'text-xs font-bold text-[#0F3D4C] m-0';
   title.textContent = SALATIGA_HUB.name;
 
   const addr = document.createElement('p');
@@ -87,7 +87,7 @@ function createPickupPopup(
   wrap.className = 'p-0.5 text-slate-900 max-w-[220px]';
 
   const code = document.createElement('p');
-  code.className = 'text-[11px] font-mono font-semibold text-[#0B2265] tabular-nums m-0';
+  code.className = 'text-[11px] font-mono font-semibold text-[#0F3D4C] tabular-nums m-0';
   code.textContent = pickup.ticketCode;
 
   const customer = document.createElement('p');
@@ -112,7 +112,7 @@ function createPickupPopup(
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className =
-      'mt-2 w-full rounded bg-[#0B2265] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#071747] cursor-pointer';
+      'mt-2 w-full rounded bg-[#0F3D4C] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0A2C37] cursor-pointer';
     btn.textContent = 'Buka Detail Tiket';
     btn.addEventListener('click', () => onSelect(pickup));
     wrap.append(btn);
@@ -199,7 +199,7 @@ export const LiveSalatigaMap: React.FC<LiveSalatigaMapProps> = ({
     // 1. JNE Salatiga Branch Marker
     const hubIcon = L.divIcon({
       className: '',
-      html: `<div style="display:inline-flex;align-items:center;gap:4px;background:#0B2265;color:#fff;padding:4px 8px;border-radius:8px;font-size:11px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 8px rgba(15,23,42,0.28);white-space:nowrap;"><span>JNE</span><span style="color:#FCA5A5;">HUB</span></div>`,
+      html: `<div style="display:inline-flex;align-items:center;gap:4px;background:#0F3D4C;color:#fff;padding:4px 8px;border-radius:8px;font-size:11px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 8px rgba(15,23,42,0.28);white-space:nowrap;"><span>JNE</span><span style="color:#FCA5A5;">HUB</span></div>`,
       iconSize: [72, 26],
       iconAnchor: [36, 13],
     });
@@ -214,7 +214,7 @@ export const LiveSalatigaMap: React.FC<LiveSalatigaMapProps> = ({
     if (pickerMode && pickedCoords) {
       const pickerIcon = L.divIcon({
         className: '',
-        html: `<div style="width:22px;height:22px;border-radius:9999px;background:#E31E24;border:3px solid #fff;box-shadow:0 2px 10px rgba(227,30,36,0.45);"></div>`,
+        html: `<div style="width:22px;height:22px;border-radius:9999px;background:#C83232;border:3px solid #fff;box-shadow:0 2px 10px rgba(200,50,50,0.45);"></div>`,
         iconSize: [22, 22],
         iconAnchor: [11, 11],
       });
@@ -255,7 +255,7 @@ export const LiveSalatigaMap: React.FC<LiveSalatigaMapProps> = ({
       // 4. Live Courier Markers
       courierLocations.forEach((loc) => {
         const firstName = escapeText(loc.courierName.split(' ')[0] || 'Kurir');
-        const bg = loc.isSharing ? '#E31E24' : '#334155';
+        const bg = loc.isSharing ? '#C83232' : '#334155';
         const courierIcon = L.divIcon({
           className: '',
           html: `<div style="display:inline-flex;align-items:center;gap:5px;background:${bg};color:#fff;padding:4px 9px;border-radius:9999px;font-size:11px;font-weight:700;border:2px solid #fff;box-shadow:0 3px 10px rgba(15,23,42,0.3);white-space:nowrap;"><span style="width:7px;height:7px;border-radius:9999px;background:${loc.isSharing ? '#86EFAC' : '#CBD5E1'};display:inline-block;"></span><span>${firstName}</span></div>`,

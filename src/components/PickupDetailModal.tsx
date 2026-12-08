@@ -67,7 +67,7 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
             <div className="space-y-2">
               <div className="flex items-start gap-2 text-slate-700">
-                <MapPin className="w-4 h-4 mt-0.5 text-[#E31E24] shrink-0" />
+                <MapPin className="w-4 h-4 mt-0.5 text-[#C83232] shrink-0" />
                 <span>{pickup.address}</span>
               </div>
               <div className="flex items-center gap-2 text-slate-700 tabular-nums">
@@ -87,7 +87,7 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
 
             <div className="space-y-2 text-slate-700">
               <div className="flex items-center gap-2">
-                <UserCheck className="w-4 h-4 text-[#0B2265] shrink-0" />
+                <UserCheck className="w-4 h-4 text-[#0F3D4C] shrink-0" />
                 <span>
                   Kurir: <strong>{pickup.assignedCourierName}</strong>
                 </span>
@@ -119,7 +119,7 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
           {pickup.proofPhotoUrl && (
             <div>
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 mb-2">
-                <Camera className="w-4 h-4 text-[#0B2265]" />
+                <Camera className="w-4 h-4 text-[#0F3D4C]" />
                 <span>
                   {pickup.status === 'failed'
                     ? 'Foto Bukti Kendala / Gagal Pickup'
@@ -180,7 +180,7 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
               <button
                 type="button"
                 onClick={onEdit}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B2265] px-4 py-2 text-xs font-semibold text-white hover:bg-[#071747]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F3D4C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0A2C37]"
               >
                 <Edit3 className="w-3.5 h-3.5" />
                 Edit Data Pickup
@@ -190,7 +190,7 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
               <button
                 type="button"
                 onClick={onReassign}
-                className="rounded-lg bg-[#E31E24] px-4 py-2 text-xs font-semibold text-white hover:bg-[#C8191E]"
+                className="rounded-lg bg-[#C83232] px-4 py-2 text-xs font-semibold text-white hover:bg-[#A82424]"
               >
                 Tugaskan Ulang ke Kurir Lain
               </button>

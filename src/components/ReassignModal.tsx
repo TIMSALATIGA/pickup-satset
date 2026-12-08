@@ -67,7 +67,7 @@ export const ReassignModal: React.FC<ReassignModalProps> = ({
       <div className="w-full max-w-lg rounded-2xl bg-white border border-slate-200 shadow-xl overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50">
           <div className="flex items-center gap-2.5">
-            <ArrowRightLeft className="w-5 h-5 text-[#E31E24]" />
+            <ArrowRightLeft className="w-5 h-5 text-[#C83232]" />
             <div>
               <h3 className="text-base font-bold text-slate-900">
                 Penugasan Ulang Kurir
@@ -94,7 +94,7 @@ export const ReassignModal: React.FC<ReassignModalProps> = ({
               Kurir saat ini: <strong className="text-slate-800">{pickup.assignedCourierName}</strong>
             </div>
             {pickup.areaMismatchNote && (
-              <div className="text-[#E31E24] font-medium pt-1">
+              <div className="text-[#C83232] font-medium pt-1">
                 Laporan kurir: {pickup.areaMismatchNote}
               </div>
             )}
@@ -107,7 +107,7 @@ export const ReassignModal: React.FC<ReassignModalProps> = ({
             <select
               value={selectedId}
               onChange={(e) => setSelectedId(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
             >
               <option value="">-- Pilih Kurir --</option>
               {availableCouriers.map((c) => {
@@ -132,11 +132,11 @@ export const ReassignModal: React.FC<ReassignModalProps> = ({
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="Misal: Area masuk zona Tingkir Selatan"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
             />
           </div>
 
-          {error && <p className="text-xs text-[#E31E24] font-medium">{error}</p>}
+          {error && <p className="text-xs text-[#C83232] font-medium">{error}</p>}
 
           <div className="flex items-center justify-end gap-3 pt-2">
             <button
@@ -149,7 +149,7 @@ export const ReassignModal: React.FC<ReassignModalProps> = ({
             <button
               type="submit"
               disabled={submitting || !selectedId}
-              className="rounded-lg bg-[#E31E24] px-4 py-2 text-sm font-semibold text-white hover:bg-[#C8191E] disabled:opacity-50"
+              className="rounded-lg bg-[#C83232] px-4 py-2 text-sm font-semibold text-white hover:bg-[#A82424] disabled:opacity-50"
             >
               {submitting ? 'Mengirim...' : 'Tugaskan Ulang & Kirim Notifikasi'}
             </button>
