@@ -28,7 +28,7 @@ import {
   UserProfile,
   UserRole,
   formatAccountIdentifier,
-  isFieldAgentRole,
+  canExecutePickupTasks,
   usernameToDispatcherEmail,
 } from '../types';
 
@@ -105,7 +105,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
         displayName,
         phone,
         role,
-        vehicleInfo: isFieldAgentRole(role) ? vehicleInfo : '',
+        vehicleInfo: canExecutePickupTasks(role) ? vehicleInfo : '',
         linkedUid,
       });
 
@@ -335,7 +335,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
               />
             </div>
 
-            {isFieldAgentRole(role) && (
+            {canExecutePickupTasks(role) && (
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Kendaraan & Plat Nomor (Opsional)
@@ -348,7 +348,9 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                   placeholder={
                     role === 'driver'
                       ? 'Contoh: Blind Van · H 8821 CC'
-                      : 'Contoh: Motor Box · H 4120 SA'
+                      : role === 'admin'
+                        ? 'Contoh: Operasional Hub · H 4120 SA'
+                        : 'Contoh: Motor Box · H 4120 SA'
                   }
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0B2265] focus:outline-none"
                 />
@@ -566,7 +568,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
                   {ROLE_DESCRIPTIONS[editing.role]}
                 </p>
               </div>
-              {isFieldAgentRole(editing.role) && (
+              {canExecutePickupTasks(editing.role) && (
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Kendaraan & Plat Nomor

@@ -23,7 +23,7 @@ import {
   SalatigaDistrict,
   StaffAccount,
   UserProfile,
-  isFieldAgentRole,
+  canExecutePickupTasks,
 } from '../types';
 import {
   SAMPLE_WHATSAPP_TEMPLATE,
@@ -54,7 +54,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
   onRequestEdit,
 }) => {
   const activeCouriers = useMemo(
-    () => couriers.filter((c) => isFieldAgentRole(c.role) && c.isActive),
+    () => couriers.filter((c) => canExecutePickupTasks(c.role) && c.isActive),
     [couriers]
   );
 

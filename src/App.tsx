@@ -229,7 +229,9 @@ export default function App() {
       ? profile.inviteId
         ? [uid, profile.inviteId]
         : [uid]
-      : [uid, 'role:cs_admin'];
+      : profile.inviteId
+        ? [uid, profile.inviteId, 'role:cs_admin']
+        : [uid, 'role:cs_admin'];
 
     const qNotif = query(
       collection(db, 'notifications'),
@@ -275,7 +277,9 @@ export default function App() {
     if (!profile) return [];
     const role: UserRole = profile.role;
     if (role === 'superadmin') return WORKSPACE_NAV;
-    if (role === 'admin') return WORKSPACE_NAV.filter((v) => v.id === 'admin' || v.id === 'cs');
+    if (role === 'admin') {
+      return WORKSPACE_NAV.filter((v) => v.id === 'admin' || v.id === 'cs' || v.id === 'kurir');
+    }
     if (role === 'atasan') return WORKSPACE_NAV.filter((v) => v.id === 'atasan' || v.id === 'cs');
     if (role === 'cs') return WORKSPACE_NAV.filter((v) => v.id === 'cs');
     return WORKSPACE_NAV.filter((v) => v.id === 'kurir');
@@ -349,12 +353,12 @@ export default function App() {
 
   if (authStatus === 'loading') {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+      <div className="min-h-screen flex items-center justify-center bg-white">
         <div className="text-center space-y-3">
           <img
             src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
             alt="JNE Express Salatiga"
-            className="h-16 w-auto object-contain mx-auto"
+            className="h-24 sm:h-28 w-auto object-contain mx-auto"
           />
           <p className="text-xs font-semibold text-slate-600">
             Menyiapkan Sistem Monitoring JNE Salatiga...
@@ -368,14 +372,14 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-6">
         <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white overflow-hidden">
-          <div className="bg-white px-7 pt-6 pb-4 flex justify-center border-b border-slate-100">
+          <div className="bg-white px-8 pt-7 pb-5 flex justify-center">
             <img
               src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
               alt="JNE Express Salatiga"
-              className="h-20 w-auto object-contain"
+              className="h-28 sm:h-32 w-auto object-contain"
             />
           </div>
-          <div className="bg-[#0B2265] px-7 py-3.5 text-white text-center">
+          <div className="bg-[#0B2265] px-7 py-3.5 text-white text-center border-t-4 border-[#E31E24]">
             <div className="text-sm font-extrabold tracking-tight">
               Pickup Command Center
             </div>
@@ -559,17 +563,15 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       <div className="flex-1 flex">
-        {/* Desktop Sidebar (Navy JNE) */}
-        <aside className="hidden lg:flex lg:w-64 lg:flex-col bg-[#0B2265] text-white shrink-0 print:hidden">
-          <div className="px-4 py-4 border-b border-white/10 space-y-2">
-            <div className="rounded-xl bg-white px-3 py-2 flex items-center justify-center">
-              <img
-                src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
-                alt="JNE Express Salatiga"
-                className="h-12 w-auto object-contain"
-              />
-            </div>
-            <div className="text-[11px] font-semibold text-blue-200 text-center tracking-wide">
+        {/* Desktop Sidebar (Navy JNE with seamless white brand header) */}
+        <aside className="hidden lg:flex lg:w-72 lg:flex-col bg-[#0B2265] text-white shrink-0 print:hidden">
+          <div className="bg-white px-5 pt-5 pb-4 border-b-4 border-[#E31E24] text-center">
+            <img
+              src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
+              alt="JNE Express Salatiga"
+              className="w-full h-auto max-h-28 object-contain mx-auto"
+            />
+            <div className="mt-2 pt-2 border-t border-slate-100 text-[11px] font-bold text-[#0B2265] tracking-widest uppercase">
               Pickup Command Center
             </div>
           </div>

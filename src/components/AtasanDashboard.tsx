@@ -17,7 +17,7 @@ import {
   ROLE_LABELS,
   STATUS_META,
   StaffAccount,
-  isFieldAgentRole,
+  canExecutePickupTasks,
 } from '../types';
 import { LiveSalatigaMap } from './LiveSalatigaMap';
 
@@ -106,7 +106,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
   }, [scopedPickups]);
 
   const courierRecap = useMemo(() => {
-    const registeredFieldAgents = couriers.filter((c) => isFieldAgentRole(c.role));
+    const registeredFieldAgents = couriers.filter((c) => canExecutePickupTasks(c.role));
     const knownKeys = new Set<string>();
 
     const rows = registeredFieldAgents.map((c, idx) => {
@@ -340,21 +340,19 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
     <div className="space-y-6">
       {/* Main Monitoring Sheet Container */}
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        {/* Top Navy Header Banner */}
-        <div className="bg-[#0B2265] px-5 py-3.5 text-white flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3.5">
-            <div className="rounded-lg bg-white px-2.5 py-1 shrink-0">
-              <img
-                src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
-                alt="JNE Express Salatiga"
-                className="h-9 w-auto object-contain"
-              />
-            </div>
-            <div>
-              <h1 className="text-sm sm:text-base font-extrabold tracking-tight">
+        {/* Top Corporate Letterhead Header (Seamless white surface matching JNE logo) */}
+        <div className="bg-white px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4 border-b-4 border-[#0B2265]">
+          <div className="flex items-center gap-4 sm:gap-5">
+            <img
+              src="/assets/aistudio/JNE_Salatiga_Express_Logo_ae665b7b.png"
+              alt="JNE Express Salatiga"
+              className="h-14 sm:h-16 lg:h-20 w-auto object-contain shrink-0"
+            />
+            <div className="border-l-2 border-slate-200 pl-4">
+              <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-[#0B2265]">
                 Dashboard Monitoring Order Pickup
               </h1>
-              <span className="text-xs text-blue-100 font-mono tabular-nums">
+              <span className="text-xs text-slate-600 font-mono tabular-nums">
                 Cabang Salatiga ·{' '}
                 {showAllDates ? 'Semua Tanggal' : formatIndoDate(selectedDate)}
               </span>
@@ -366,7 +364,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
               <button
                 type="button"
                 onClick={onOpenCreateOrder}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#E31E24] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#C8191E] whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#E31E24] px-3 py-2 text-xs font-bold text-white hover:bg-[#C8191E] whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Buat Order Baru
@@ -375,7 +373,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
             <button
               type="button"
               onClick={handleDownloadDashboardReport}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-[#0B2265] hover:bg-blue-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B2265] px-3 py-2 text-xs font-bold text-white hover:bg-[#071747] whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
               Unduh Laporan CSV
@@ -383,7 +381,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
               Cetak

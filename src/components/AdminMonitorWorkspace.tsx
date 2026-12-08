@@ -17,7 +17,7 @@ import {
   STATUS_META,
   SalatigaDistrict,
   StaffAccount,
-  isFieldAgentRole,
+  canExecutePickupTasks,
 } from '../types';
 import { ProofImage } from './ProofImage';
 
@@ -62,7 +62,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
   }, [pickups, showAllDates, dateFilter, districtFilter, courierFilter, search]);
 
   const courierMetrics = useMemo(() => {
-    const activeCourierList = couriers.filter((c) => isFieldAgentRole(c.role));
+    const activeCourierList = couriers.filter((c) => canExecutePickupTasks(c.role));
     return activeCourierList.map((c) => {
       const cId = c.linkedUid || c.id;
       const tasks = filteredPickups.filter(
@@ -234,7 +234,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
           >
             <option value="all">Semua Rider / Driver</option>
             {couriers
-              .filter((c) => isFieldAgentRole(c.role))
+              .filter((c) => canExecutePickupTasks(c.role))
               .map((c) => (
                 <option key={c.id} value={c.linkedUid || c.id}>
                   {c.displayName} ({ROLE_LABELS[c.role]})
