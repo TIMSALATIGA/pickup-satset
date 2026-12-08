@@ -449,7 +449,7 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.timestamp == request.time
           )
         );
-      allow delete: if false;
+      allow delete: if isVerified() && isSuperadmin();
 
       match /logs/{logId} {
         allow get, list: if isVerified() && isValidId(pickupId) && (
