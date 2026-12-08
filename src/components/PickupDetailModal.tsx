@@ -11,11 +11,13 @@ import {
   Navigation,
   Phone,
   ShieldAlert,
+  Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
 import {
   correctPickupStatus,
+  deletePickupTask,
   fetchPickupLogs,
   updateCourierPickupStatus,
 } from '../services/firestoreService';
@@ -53,6 +55,8 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
 }) => {
   const [logs, setLogs] = useState<PickupLog[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(true);
+  const [deletingPickup, setDeletingPickup] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const canCorrectStatus =
     currentUser?.role === 'admin' || currentUser?.role === 'superadmin';
@@ -222,6 +226,25 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
       );
     } finally {
       setSubmittingCorrection(false);
+    }
+  };
+
+  const handleDeletePickup = async () => {
+    if (!currentUser || currentUser.role !== 'superadmin' || deletingPickup) return;
+    const confirmed = window.confirm(
+      `Hapus task pickup ${pickup.ticketCode} atas nama ${pickup.customerName}? Tindakan ini tidak dapat dibatalkan.`
+    );
+    if (!confirmed) return;
+
+    setDeletingPickup(true);
+    setDeleteError('');
+    try {
+      await deletePickupTask(currentUser, pickup.id);
+      onSuccess?.(`Task pickup ${pickup.ticketCode} berhasil dihapus.`);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Gagal menghapus task pickup.');
+    } finally {
+      setDeletingPickup(false);
     }
   };
 
@@ -651,8 +674,25 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
             </div>
           )}
 
+          {deleteError && (
+            <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+              {deleteError}
+            </p>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
+              {currentUser?.role === 'superadmin' && (
+                <button
+                  type="button"
+                  onClick={handleDeletePickup}
+                  disabled={deletingPickup}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {deletingPickup ? 'Menghapus...' : 'Hapus Task'}
+                </button>
+              )}
               {onEdit && (
                 <button
                   type="button"
