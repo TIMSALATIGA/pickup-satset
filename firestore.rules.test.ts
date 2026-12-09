@@ -763,4 +763,150 @@ test('21. Create pickup with invalid district field -> DENIED', async () => {
   );
 });
 
+test('22. Full batch completion (picked_up & failed without photo) + post-commit notification by Rider (kurir) and Driver (driver) -> ALLOWED', async () => {
+  const kurirDb = authedDb('kurir_1', 'kurir.andi@gmail.com');
+  const kurirBatch = kurirDb.batch();
+  kurirBatch.update(kurirDb.collection('pickups').doc('p1'), {
+    status: 'picked_up',
+    proofNote: '',
+    pickedUpAt: serverTs(),
+    updatedAt: serverTs(),
+  });
+  kurirBatch.set(kurirDb.collection('pickups').doc('p1').collection('logs').doc('log_kurir_done'), {
+    action: 'completed',
+    actorId: 'kurir_1',
+    actorName: 'Andi Rider',
+    actorRole: 'kurir',
+    note: 'Pickup selesai oleh kurir yang ditugaskan.',
+    timestamp: serverTs(),
+  });
+  await assertSucceeds(kurirBatch.commit());
+  await assertSucceeds(
+    kurirDb.collection('notifications').doc('ntf_kurir_done').set({
+      targetUserId: 'role:cs_admin',
+      title: 'Pickup Selesai · SLG-20261208-101',
+      message: 'Andi Rider menyelesaikan pickup Toko Batik Salatiga.',
+      type: 'completed',
+      pickupId: 'p1',
+      ticketCode: 'SLG-20261208-101',
+      isRead: false,
+      createdById: 'kurir_1',
+      createdAt: serverTs(),
+    })
+  );
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = tsNow();
+    await db.collection('pickups').doc('p_driver_active').set({
+      ticketCode: 'SLG-20261209-301',
+      customerName: 'PT Maju Driver',
+      customerPhone: '081234567894',
+      address: 'Jl. Veteran No. 10, Salatiga',
+      lat: -7.3264,
+      lng: 110.4996,
+      packageCount: 5,
+      estimatedWeightKg: 12,
+      status: 'assigned',
+      assignedCourierId: 'kurir_2',
+      assignedCourierName: 'Dimas Driver',
+      createdById: 'cs_1',
+      createdByName: 'Siti Dispatcher',
+      inputOperatorName: 'Siti Rahmawati',
+      inputOperatorUid: 'cs_1',
+      reassignmentCount: 0,
+      dateKey: '2026-12-09',
+      assignedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const driverDb = authedDb('kurir_2', 'driver.dimas@gmail.com');
+  const driverBatch = driverDb.batch();
+  driverBatch.update(driverDb.collection('pickups').doc('p_driver_active'), {
+    status: 'failed',
+    failureReason: 'Toko / Rumah Tutup',
+    proofNote: '',
+    updatedAt: serverTs(),
+  });
+  driverBatch.set(
+    driverDb.collection('pickups').doc('p_driver_active').collection('logs').doc('log_driver_fail'),
+    {
+      action: 'failed',
+      actorId: 'kurir_2',
+      actorName: 'Dimas Driver',
+      actorRole: 'driver',
+      note: 'Gagal pickup (Toko / Rumah Tutup).',
+      timestamp: serverTs(),
+    }
+  );
+  await assertSucceeds(driverBatch.commit());
+});
+
+test('23. Unlinked active staff_accounts doc assigned to pickup matches verified email of Rider/Driver -> ALLOWED (and mismatched email DENIED)', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = tsNow();
+    await db.collection('staff_accounts').doc('stf_reinvited_driver').set({
+      email: 'driver.dimas@gmail.com',
+      displayName: 'Dimas Driver',
+      phone: '081226011103',
+      role: 'driver',
+      isActive: true,
+      createdByUid: 'super_1',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection('pickups').doc('p_unlinked_staff').set({
+      ticketCode: 'SLG-20261209-302',
+      customerName: 'Gudang Unlinked',
+      customerPhone: '081234567895',
+      address: 'Jl. Soekarno Hatta No. 15, Salatiga',
+      lat: -7.3264,
+      lng: 110.4996,
+      packageCount: 4,
+      estimatedWeightKg: 8,
+      status: 'assigned',
+      assignedCourierId: 'stf_reinvited_driver',
+      assignedCourierName: 'Dimas Driver',
+      createdById: 'cs_1',
+      createdByName: 'Siti Dispatcher',
+      inputOperatorName: 'Siti Rahmawati',
+      inputOperatorUid: 'cs_1',
+      reassignmentCount: 0,
+      dateKey: '2026-12-09',
+      assignedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const kurir1Db = authedDb('kurir_1', 'kurir.andi@gmail.com');
+  await assertFails(kurir1Db.collection('pickups').doc('p_unlinked_staff').get());
+
+  const driverDb = authedDb('kurir_2', 'driver.dimas@gmail.com');
+  await assertSucceeds(driverDb.collection('pickups').doc('p_unlinked_staff').get());
+
+  const batch = driverDb.batch();
+  batch.update(driverDb.collection('pickups').doc('p_unlinked_staff'), {
+    status: 'picked_up',
+    proofNote: '',
+    pickedUpAt: serverTs(),
+    updatedAt: serverTs(),
+  });
+  batch.set(
+    driverDb.collection('pickups').doc('p_unlinked_staff').collection('logs').doc('log_unlinked_done'),
+    {
+      action: 'completed',
+      actorId: 'kurir_2',
+      actorName: 'Dimas Driver',
+      actorRole: 'driver',
+      note: 'Pickup selesai oleh kurir yang ditugaskan.',
+      timestamp: serverTs(),
+    }
+  );
+  await assertSucceeds(batch.commit());
+});
+
 assert.ok(true);

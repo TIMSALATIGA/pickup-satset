@@ -7,10 +7,13 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  doc,
   limit,
   onSnapshot,
   orderBy,
   query,
+  serverTimestamp,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import {
@@ -48,6 +51,7 @@ import {
   mapNotification,
   mapPickup,
   mapStaffAccount,
+  mapUserProfile,
   reopenFailedPickup,
   resolveOrCreateUserProfile,
 } from './services/firestoreService';
@@ -163,6 +167,46 @@ export default function App() {
     const isFieldAgent = isFieldAgentRole(role);
     const unsubs: (() => void)[] = [];
 
+    // 0. Live user profile listener so role/status edits sync immediately into long-lived PWA sessions
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'users', uid),
+        (snap) => {
+          if (!snap.exists()) return;
+          const nextProfile = mapUserProfile(snap.id, snap.data());
+          if (!nextProfile.isActive) {
+            setBlockedEmail(nextProfile.email);
+            setProfile(null);
+            setAuthStatus('inactive');
+            return;
+          }
+          setProfile((prev) => {
+            if (
+              prev &&
+              prev.uid === nextProfile.uid &&
+              prev.role === nextProfile.role &&
+              prev.isActive === nextProfile.isActive &&
+              prev.displayName === nextProfile.displayName &&
+              prev.phone === nextProfile.phone &&
+              prev.inviteId === nextProfile.inviteId &&
+              prev.vehicleInfo === nextProfile.vehicleInfo
+            ) {
+              return prev;
+            }
+            if (prev && prev.role !== nextProfile.role) {
+              setActiveView(
+                isFieldAgentRole(nextProfile.role)
+                  ? 'kurir'
+                  : (nextProfile.role as WorkspaceView)
+              );
+            }
+            return nextProfile;
+          });
+        },
+        () => undefined
+      )
+    );
+
     // 1. Pickups listener
     if (isFieldAgent) {
       const courierKeys = Array.from(
@@ -225,7 +269,7 @@ export default function App() {
           (err) => handleFirestoreError(err, OperationType.LIST, 'staff_accounts')
         )
       );
-    } else if (!profile.inviteId && profile.email) {
+    } else if (profile.email) {
       const qOwnStaff = query(
         collection(db, 'staff_accounts'),
         where('email', '==', profile.email.toLowerCase()),
@@ -235,12 +279,20 @@ export default function App() {
         onSnapshot(
           qOwnStaff,
           (snap) => {
-            const matchedIds = snap.docs
-              .filter((d) => {
-                const linkedUid = d.data()?.linkedUid;
-                return !linkedUid || linkedUid === uid;
-              })
-              .map((d) => d.id);
+            const matchedIds: string[] = [];
+            snap.docs.forEach((d) => {
+              const data = d.data();
+              const linkedUid = data?.linkedUid;
+              if (!linkedUid || linkedUid === uid) {
+                matchedIds.push(d.id);
+                if (!linkedUid && data?.isActive === true) {
+                  void updateDoc(doc(db, 'staff_accounts', d.id), {
+                    linkedUid: uid,
+                    updatedAt: serverTimestamp(),
+                  }).catch(() => undefined);
+                }
+              }
+            });
             setLegacyStaffIds((prev) =>
               prev.length === matchedIds.length && prev.every((v, i) => v === matchedIds[i])
                 ? prev
@@ -282,13 +334,14 @@ export default function App() {
     }
 
     // 4. Real-time Notifications
-    const targetIds = isFieldAgent
-      ? profile.inviteId
-        ? [uid, profile.inviteId]
-        : [uid]
-      : profile.inviteId
-        ? [uid, profile.inviteId, 'role:cs_admin']
-        : [uid, 'role:cs_admin'];
+    const targetIds = Array.from(
+      new Set([
+        uid,
+        ...(profile.inviteId ? [profile.inviteId] : []),
+        ...legacyStaffIds,
+        ...(!isFieldAgent ? ['role:cs_admin'] : []),
+      ])
+    ).slice(0, 10);
 
     const qNotif = query(
       collection(db, 'notifications'),
@@ -329,6 +382,11 @@ export default function App() {
       ])
     );
   }, [profile, staffAccounts, legacyStaffIds]);
+
+  const activeSelectedPickup = useMemo(() => {
+    if (!selectedPickup) return null;
+    return pickups.find((p) => p.id === selectedPickup.id) ?? selectedPickup;
+  }, [selectedPickup, pickups]);
 
   const activeTaskCountByCourier = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -1018,9 +1076,9 @@ export default function App() {
 
       <OfflineIndicator />
 
-      {selectedPickup && (
+      {activeSelectedPickup && (
         <PickupDetailModal
-          pickup={selectedPickup}
+          pickup={activeSelectedPickup}
           currentUser={profile}
           courierIdentityKeys={courierIdentityKeys}
           onClose={() => setSelectedPickup(null)}
@@ -1033,9 +1091,10 @@ export default function App() {
             (profile.role === 'atasan' ||
               profile.role === 'admin' ||
               profile.role === 'superadmin' ||
-              (selectedPickup.status !== 'picked_up' && selectedPickup.status !== 'failed'))
+              (activeSelectedPickup.status !== 'picked_up' &&
+                activeSelectedPickup.status !== 'failed'))
               ? () => {
-                  setEditTarget(selectedPickup);
+                  setEditTarget(activeSelectedPickup);
                   setSelectedPickup(null);
                 }
               : undefined
@@ -1043,7 +1102,7 @@ export default function App() {
           onReassign={
             canManagePickups
               ? () => {
-                  setReassignTarget(selectedPickup);
+                  setReassignTarget(activeSelectedPickup);
                   setSelectedPickup(null);
                 }
               : undefined

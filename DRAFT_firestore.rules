@@ -101,8 +101,22 @@ service cloud.firestore {
           ) ||
           (
             exists(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)) &&
-            get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.keys().hasAny(['linkedUid']) &&
-            get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.linkedUid == request.auth.uid
+            (
+              (
+                get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.keys().hasAny(['linkedUid']) &&
+                get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.linkedUid == request.auth.uid
+              ) ||
+              (
+                get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.isActive == true &&
+                (
+                  !get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.keys().hasAny(['linkedUid']) ||
+                  get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.linkedUid == ''
+                ) &&
+                request.auth.token.email_verified == true &&
+                request.auth.token.email is string &&
+                get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.email == request.auth.token.email.lower()
+              )
+            )
           )
         );
     }
@@ -112,6 +126,11 @@ service cloud.firestore {
         userDocExists() &&
         currentUserData().keys().hasAny(['inviteId']) &&
         targetUserId == currentUserData().inviteId
+      ) || (
+        isValidId(targetUserId) &&
+        exists(/databases/$(database)/documents/staff_accounts/$(targetUserId)) &&
+        get(/databases/$(database)/documents/staff_accounts/$(targetUserId)).data.keys().hasAny(['linkedUid']) &&
+        get(/databases/$(database)/documents/staff_accounts/$(targetUserId)).data.linkedUid == request.auth.uid
       );
     }
 
@@ -311,7 +330,7 @@ service cloud.firestore {
         && (
           isSuperadmin() ||
           (
-            (!existing().keys().hasAny(['linkedUid']) || existing().linkedUid == request.auth.uid)
+            (!existing().keys().hasAny(['linkedUid']) || existing().linkedUid == '' || existing().linkedUid == request.auth.uid)
             && existing().email == request.auth.token.email.lower()
             && incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt'])
             && incoming().linkedUid == request.auth.uid

@@ -194,6 +194,27 @@ export async function resolveOrCreateUserProfile(user: User): Promise<AuthResolu
 
   if (existingSnap.exists()) {
     const profile = mapUserProfile(existingSnap.id, existingSnap.data());
+    if (email && email !== BOOTSTRAPPED_SUPERADMIN_EMAIL) {
+      try {
+        const qStaff = query(
+          collection(db, 'staff_accounts'),
+          where('email', '==', email),
+          limit(5)
+        );
+        const staffSnaps = await getDocs(qStaff);
+        for (const sDoc of staffSnaps.docs) {
+          const sData = sDoc.data();
+          if (!sData.linkedUid && sData.isActive === true) {
+            await updateDoc(doc(db, 'staff_accounts', sDoc.id), {
+              linkedUid: user.uid,
+              updatedAt: serverTimestamp(),
+            }).catch(() => undefined);
+          }
+        }
+      } catch {
+        // Non-fatal: continue with existing user profile
+      }
+    }
     if (!profile.isActive) {
       return { status: 'inactive', email };
     }
@@ -915,9 +936,41 @@ export async function updateCourierPickupStatus(
     | { status: 'picked_up'; proofPhotoUrl?: string; proofNote?: string }
     | { status: 'failed'; proofPhotoUrl?: string; failureReason: string; proofNote?: string }
 ): Promise<void> {
+  let effectiveRole: UserRole = actor.role;
+  let effectiveName = actor.displayName;
+  try {
+    const freshUserSnap = await getDoc(doc(db, 'users', actor.uid));
+    if (freshUserSnap.exists()) {
+      const freshData = freshUserSnap.data();
+      if (freshData.isActive === false) {
+        throw new Error('Akun Anda sedang dinonaktifkan oleh Control Tower Lead.');
+      }
+      if (typeof freshData.role === 'string' && freshData.role) {
+        effectiveRole = freshData.role as UserRole;
+      }
+      if (typeof freshData.displayName === 'string' && freshData.displayName.trim()) {
+        effectiveName = freshData.displayName.trim();
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('dinonaktifkan')) {
+      throw err;
+    }
+  }
+
+  const safeActorName = (effectiveName || 'Petugas Pickup').slice(0, FIELD_LIMITS.displayNameMax);
   const logId = makeSafeId('log');
   const batch = writeBatch(db);
   const pickupRef = doc(db, 'pickups', pickup.id);
+
+  let pendingNotif: {
+    targetUserId: string;
+    title: string;
+    message: string;
+    type: NotificationType;
+    pickupId: string;
+    ticketCode: string;
+  } | null = null;
 
   if (payload.status === 'on_the_way' || payload.status === 'arrived') {
     batch.update(pickupRef, {
@@ -927,8 +980,8 @@ export async function updateCourierPickupStatus(
     batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
       action: 'status_changed' as PickupLogAction,
       actorId: actor.uid,
-      actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
-      actorRole: actor.role,
+      actorName: safeActorName,
+      actorRole: effectiveRole,
       note:
         payload.status === 'on_the_way'
           ? 'Kurir sedang dalam perjalanan menuju lokasi pickup.'
@@ -947,25 +1000,22 @@ export async function updateCourierPickupStatus(
     batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
       action: 'area_mismatch' as PickupLogAction,
       actorId: actor.uid,
-      actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
-      actorRole: actor.role,
+      actorName: safeActorName,
+      actorRole: effectiveRole,
       note: `Kurir melaporkan bukan areanya: ${note}`.slice(0, FIELD_LIMITS.notesMax),
       timestamp: serverTimestamp(),
     });
-    batch.set(doc(db, 'notifications', makeSafeId('ntf')), {
+    pendingNotif = {
       targetUserId: 'role:cs_admin',
       title: `Butuh Alih Area · ${pickup.ticketCode}`.slice(0, 120),
-      message: `${actor.displayName} melaporkan ${pickup.customerName} bukan areanya (${note}). Segera tugaskan ulang.`.slice(
+      message: `${safeActorName} melaporkan ${pickup.customerName} bukan areanya (${note}). Segera tugaskan ulang.`.slice(
         0,
         320
       ),
-      type: 'area_mismatch' as NotificationType,
+      type: 'area_mismatch',
       pickupId: pickup.id,
       ticketCode: pickup.ticketCode,
-      isRead: false,
-      createdById: actor.uid,
-      createdAt: serverTimestamp(),
-    });
+    };
   } else if (payload.status === 'picked_up') {
     const proofPhotoUrl = (payload.proofPhotoUrl || '').trim().slice(0, FIELD_LIMITS.proofPhotoUrlMax);
     const proofNote = (payload.proofNote || '').trim().slice(0, FIELD_LIMITS.proofNoteMax);
@@ -988,25 +1038,22 @@ export async function updateCourierPickupStatus(
     batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
       action: 'completed' as PickupLogAction,
       actorId: actor.uid,
-      actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
-      actorRole: actor.role,
+      actorName: safeActorName,
+      actorRole: effectiveRole,
       note: completedNote.slice(0, FIELD_LIMITS.notesMax),
       timestamp: serverTimestamp(),
     });
-    batch.set(doc(db, 'notifications', makeSafeId('ntf')), {
+    pendingNotif = {
       targetUserId: 'role:cs_admin',
       title: `Pickup Selesai · ${pickup.ticketCode}`.slice(0, 120),
       message: (proofPhotoUrl
-        ? `${actor.displayName} menyelesaikan pickup ${pickup.customerName} dengan bukti foto.`
-        : `${actor.displayName} menyelesaikan pickup ${pickup.customerName}.`
+        ? `${safeActorName} menyelesaikan pickup ${pickup.customerName} dengan bukti foto.`
+        : `${safeActorName} menyelesaikan pickup ${pickup.customerName}.`
       ).slice(0, 320),
-      type: 'completed' as NotificationType,
+      type: 'completed',
       pickupId: pickup.id,
       ticketCode: pickup.ticketCode,
-      isRead: false,
-      createdById: actor.uid,
-      createdAt: serverTimestamp(),
-    });
+    };
   } else if (payload.status === 'failed') {
     const proofPhotoUrl = (payload.proofPhotoUrl || '').trim().slice(0, FIELD_LIMITS.proofPhotoUrlMax);
     const failureReason = payload.failureReason.trim().slice(0, FIELD_LIMITS.failureReasonMax);
@@ -1029,28 +1076,34 @@ export async function updateCourierPickupStatus(
     batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
       action: 'failed' as PickupLogAction,
       actorId: actor.uid,
-      actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
-      actorRole: actor.role,
+      actorName: safeActorName,
+      actorRole: effectiveRole,
       note: failedNote,
       timestamp: serverTimestamp(),
     });
-    batch.set(doc(db, 'notifications', makeSafeId('ntf')), {
+    pendingNotif = {
       targetUserId: 'role:cs_admin',
       title: `Gagal Pickup · ${pickup.ticketCode}`.slice(0, 120),
-      message: `${pickup.customerName}: ${failureReason} (${actor.displayName}).`.slice(0, 320),
-      type: 'failed' as NotificationType,
+      message: `${pickup.customerName}: ${failureReason} (${safeActorName}).`.slice(0, 320),
+      type: 'failed',
       pickupId: pickup.id,
       ticketCode: pickup.ticketCode,
-      isRead: false,
-      createdById: actor.uid,
-      createdAt: serverTimestamp(),
-    });
+    };
   }
 
   try {
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `pickups/${pickup.id}`);
+  }
+
+  if (pendingNotif) {
+    await setDoc(doc(db, 'notifications', makeSafeId('ntf')), {
+      ...pendingNotif,
+      isRead: false,
+      createdById: actor.uid,
+      createdAt: serverTimestamp(),
+    }).catch(() => undefined);
   }
 }
 
