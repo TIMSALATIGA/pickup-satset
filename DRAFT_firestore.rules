@@ -114,7 +114,8 @@ service cloud.firestore {
                 ) &&
                 request.auth.token.email_verified == true &&
                 request.auth.token.email is string &&
-                get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.email == request.auth.token.email.lower()
+                get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.email is string &&
+                get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.email.lower() == request.auth.token.email.lower()
               )
             )
           )
@@ -224,7 +225,7 @@ service cloud.firestore {
         && data.assignedCourierName is string && data.assignedCourierName.size() <= 80
         && data.createdById is string && isValidId(data.createdById)
         && data.createdByName is string && data.createdByName.size() <= 80
-        && (!data.keys().hasAny(['inputOperatorName']) || (data.inputOperatorName is string && data.inputOperatorName.trim().size() >= 2 && data.inputOperatorName.size() <= 80))
+        && (!data.keys().hasAny(['inputOperatorName']) || (data.inputOperatorName is string && data.inputOperatorName.size() <= 80))
         && (!data.keys().hasAny(['inputOperatorUid']) || (data.inputOperatorUid is string && isValidId(data.inputOperatorUid)))
         && (!data.keys().hasAny(['proofPhotoUrl']) || (data.proofPhotoUrl is string && data.proofPhotoUrl.size() <= 500))
         && (!data.keys().hasAny(['proofNote']) || (data.proofNote is string && data.proofNote.size() <= 400))
@@ -316,8 +317,8 @@ service cloud.firestore {
 
     // --- Collection Rules ---
     match /staff_accounts/{accountId} {
-      allow get: if isVerified() && isValidId(accountId) && (isDispatcherOrManager() || existing().email == request.auth.token.email.lower());
-      allow list: if isVerified() && (isDispatcherOrManager() || existing().email == request.auth.token.email.lower());
+      allow get: if isVerified() && isValidId(accountId) && (isDispatcherOrManager() || (existing().email is string && existing().email.lower() == request.auth.token.email.lower()));
+      allow list: if isVerified() && (isDispatcherOrManager() || (existing().email is string && existing().email.lower() == request.auth.token.email.lower()));
       allow create: if isVerified() && isValidId(accountId) && isValidStaffAccount(incoming())
         && isSuperadmin()
         && incoming().createdByUid == request.auth.uid
@@ -331,7 +332,7 @@ service cloud.firestore {
           isSuperadmin() ||
           (
             (!existing().keys().hasAny(['linkedUid']) || existing().linkedUid == '' || existing().linkedUid == request.auth.uid)
-            && existing().email == request.auth.token.email.lower()
+            && existing().email is string && existing().email.lower() == request.auth.token.email.lower()
             && incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt'])
             && incoming().linkedUid == request.auth.uid
           )
@@ -353,7 +354,8 @@ service cloud.firestore {
             && incoming().keys().hasAny(['inviteId'])
             && isValidId(incoming().inviteId)
             && exists(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId))
-            && get(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId)).data.email == request.auth.token.email.lower()
+            && get(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId)).data.email is string
+            && get(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId)).data.email.lower() == request.auth.token.email.lower()
             && get(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId)).data.isActive == true
             && incoming().role == get(/databases/$(database)/documents/staff_accounts/$(incoming().inviteId)).data.role
             && (!isDispatcherPasswordAuth() || incoming().role == 'cs')

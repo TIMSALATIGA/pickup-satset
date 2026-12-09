@@ -755,6 +755,128 @@ export async function reopenFailedPickup(
   }
 }
 
+async function resolveFreshActorIdentity(
+  actor: UserProfile
+): Promise<{ effectiveRole: UserRole; safeActorName: string }> {
+  let effectiveRole: UserRole = actor.role;
+  let effectiveName = actor.displayName;
+  try {
+    const freshUserSnap = await getDoc(doc(db, 'users', actor.uid));
+    if (freshUserSnap.exists()) {
+      const freshData = freshUserSnap.data();
+      if (freshData.isActive === false) {
+        throw new Error('Akun Anda sedang dinonaktifkan oleh Control Tower Lead.');
+      }
+      if (typeof freshData.role === 'string' && freshData.role) {
+        effectiveRole = freshData.role as UserRole;
+      }
+      if (typeof freshData.displayName === 'string' && freshData.displayName.trim()) {
+        effectiveName = freshData.displayName.trim();
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('dinonaktifkan')) {
+      throw err;
+    }
+  }
+  return {
+    effectiveRole,
+    safeActorName: (effectiveName || 'Petugas Operasional').slice(0, FIELD_LIMITS.displayNameMax),
+  };
+}
+
+export async function returnPickupToBucket(
+  actor: UserProfile,
+  pickup: PickupRequest,
+  note?: string
+): Promise<void> {
+  const { effectiveRole, safeActorName } = await resolveFreshActorIdentity(actor);
+  if (
+    effectiveRole !== 'superadmin' &&
+    effectiveRole !== 'atasan' &&
+    effectiveRole !== 'admin' &&
+    effectiveRole !== 'cs'
+  ) {
+    throw new Error('Hanya Dispatcher, Hub & Traffic Admin, Branch Head, atau Control Tower Lead yang dapat mengembalikan task ke Pickup List.');
+  }
+  if (pickup.status === 'picked_up' || pickup.status === 'failed') {
+    throw new Error('Task yang sudah berstatus Selesai atau Gagal tidak dapat dikembalikan ke Bucket.');
+  }
+
+  const oldCourierId = (pickup.assignedCourierId || '').trim();
+  const prevCourierName = (pickup.assignedCourierName || '').trim();
+  if (!oldCourierId && pickup.status === 'pending') {
+    return;
+  }
+
+  let oldCourierRecipientExists = false;
+  if (oldCourierId && /^[a-zA-Z0-9_-]{1,128}$/.test(oldCourierId)) {
+    try {
+      const [userSnap, staffSnap] = await Promise.all([
+        getDoc(doc(db, 'users', oldCourierId)).catch(() => null),
+        getDoc(doc(db, 'staff_accounts', oldCourierId)).catch(() => null),
+      ]);
+      oldCourierRecipientExists = Boolean(userSnap?.exists() || staffSnap?.exists());
+    } catch {
+      oldCourierRecipientExists = false;
+    }
+  }
+
+  const cleanNote = (note || '').trim();
+  const nextReassignmentCount = oldCourierId
+    ? (pickup.reassignmentCount || 0) + 1
+    : pickup.reassignmentCount || 0;
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'pickups', pickup.id), {
+    status: 'pending' as PickupStatus,
+    assignedCourierId: '',
+    assignedCourierName: 'Belum Ditugaskan',
+    areaMismatchNote: '',
+    reassignmentCount: nextReassignmentCount,
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'pickups', pickup.id, 'logs', makeSafeId('log')), {
+    action: 'status_changed' as PickupLogAction,
+    actorId: actor.uid,
+    actorName: safeActorName,
+    actorRole: effectiveRole,
+    ...(prevCourierName && prevCourierName !== 'Belum Ditugaskan'
+      ? { fromCourierName: prevCourierName.slice(0, FIELD_LIMITS.displayNameMax) }
+      : {}),
+    fromStatus: pickup.status,
+    toStatus: 'pending' as PickupStatus,
+    note: (
+      cleanNote ||
+      (prevCourierName && prevCourierName !== 'Belum Ditugaskan'
+        ? `Task dikembalikan dari ${prevCourierName} ke Bucket Pickup List oleh ${safeActorName}.`
+        : `Task dikembalikan ke Bucket Pickup List oleh ${safeActorName}.`)
+    ).slice(0, FIELD_LIMITS.notesMax),
+    timestamp: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `pickups/${pickup.id}`);
+  }
+
+  if (oldCourierRecipientExists) {
+    await setDoc(doc(db, 'notifications', makeSafeId('ntf')), {
+      targetUserId: oldCourierId,
+      title: `Tugas Ditarik ke Pickup List · ${pickup.ticketCode}`.slice(0, 120),
+      message: `Pickup ${pickup.customerName} ditarik kembali ke Bucket Pickup List untuk dijadwalkan ulang.`.slice(0, 320),
+      type: 'reassigned' as NotificationType,
+      pickupId: pickup.id,
+      ticketCode: pickup.ticketCode,
+      isRead: false,
+      createdById: actor.uid,
+      createdAt: serverTimestamp(),
+    }).catch(() => undefined);
+  }
+}
+
 export async function reassignPickupCourier(
   actor: UserProfile,
   pickup: PickupRequest,
@@ -762,6 +884,7 @@ export async function reassignPickupCourier(
   newCourierName: string,
   note?: string
 ): Promise<void> {
+  const { effectiveRole, safeActorName } = await resolveFreshActorIdentity(actor);
   const cleanNote = (note || '').trim().slice(0, FIELD_LIMITS.notesMax);
   const isFirstAssignment = !pickup.assignedCourierId || pickup.status === 'pending';
   const oldCourierId = (pickup.assignedCourierId || '').trim();
@@ -803,8 +926,8 @@ export async function reassignPickupCourier(
   batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
     action: (isFirstAssignment ? 'assigned' : 'reassigned') as PickupLogAction,
     actorId: actor.uid,
-    actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
-    actorRole: actor.role,
+    actorName: safeActorName,
+    actorRole: effectiveRole,
     ...(isFirstAssignment
       ? {}
       : { fromCourierName: pickup.assignedCourierName.slice(0, FIELD_LIMITS.displayNameMax) }),
@@ -818,7 +941,13 @@ export async function reassignPickupCourier(
     timestamp: serverTimestamp(),
   });
 
-  batch.set(doc(db, 'notifications', notifNewId), {
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `pickups/${pickup.id}`);
+  }
+
+  await setDoc(doc(db, 'notifications', notifNewId), {
     targetUserId: newCourierId,
     title: (isFirstAssignment
       ? `Pickup Baru · ${pickup.ticketCode}`
@@ -834,11 +963,11 @@ export async function reassignPickupCourier(
     isRead: false,
     createdById: actor.uid,
     createdAt: serverTimestamp(),
-  });
+  }).catch(() => undefined);
 
   if (oldCourierRecipientExists) {
     const notifOldId = makeSafeId('ntf');
-    batch.set(doc(db, 'notifications', notifOldId), {
+    await setDoc(doc(db, 'notifications', notifOldId), {
       targetUserId: oldCourierId,
       title: `Tugas Dialihkan · ${pickup.ticketCode}`.slice(0, 120),
       message: `Pickup ${pickup.customerName} telah dialihkan ke ${newCourierName}.`.slice(0, 320),
@@ -848,13 +977,7 @@ export async function reassignPickupCourier(
       isRead: false,
       createdById: actor.uid,
       createdAt: serverTimestamp(),
-    });
-  }
-
-  try {
-    await batch.commit();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `pickups/${pickup.id}`);
+    }).catch(() => undefined);
   }
 }
 
@@ -864,6 +987,7 @@ export async function assignPickupsBatch(
   newCourierId: string,
   newCourierName: string
 ): Promise<number> {
+  const { effectiveRole, safeActorName } = await resolveFreshActorIdentity(actor);
   const assignable = targetPickups.filter(
     (p) =>
       p.status !== 'picked_up' &&
@@ -874,8 +998,9 @@ export async function assignPickupsBatch(
 
   const batch = writeBatch(db);
   const safeCourierName = newCourierName.slice(0, FIELD_LIMITS.displayNameMax);
+  const committedItems = assignable.slice(0, 100);
 
-  for (const pickup of assignable.slice(0, 100)) {
+  for (const pickup of committedItems) {
     const isFirstAssignment = !pickup.assignedCourierId || pickup.status === 'pending';
     batch.update(doc(db, 'pickups', pickup.id), {
       status: 'assigned' as PickupStatus,
@@ -892,8 +1017,8 @@ export async function assignPickupsBatch(
     batch.set(doc(db, 'pickups', pickup.id, 'logs', makeSafeId('log')), {
       action: (isFirstAssignment ? 'assigned' : 'reassigned') as PickupLogAction,
       actorId: actor.uid,
-      actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
-      actorRole: actor.role,
+      actorName: safeActorName,
+      actorRole: effectiveRole,
       ...(isFirstAssignment
         ? {}
         : { fromCourierName: pickup.assignedCourierName.slice(0, FIELD_LIMITS.displayNameMax) }),
@@ -903,28 +1028,34 @@ export async function assignPickupsBatch(
         : `Dialihkan dari ${pickup.assignedCourierName} ke ${safeCourierName} melalui Pickup List.`,
       timestamp: serverTimestamp(),
     });
-
-    batch.set(doc(db, 'notifications', makeSafeId('ntf')), {
-      targetUserId: newCourierId,
-      title: isFirstAssignment
-        ? `Pickup Baru · ${pickup.ticketCode}`
-        : `Penugasan Ulang · ${pickup.ticketCode}`,
-      message: `${pickup.customerName}${pickup.district ? ` (${pickup.district})` : ''} — ${pickup.packageCount} koli.`.slice(0, 320),
-      type: (isFirstAssignment ? 'new_pickup' : 'reassigned') as NotificationType,
-      pickupId: pickup.id,
-      ticketCode: pickup.ticketCode,
-      isRead: false,
-      createdById: actor.uid,
-      createdAt: serverTimestamp(),
-    });
   }
 
   try {
     await batch.commit();
-    return Math.min(assignable.length, 100);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, 'pickups');
   }
+
+  await Promise.all(
+    committedItems.map((pickup) => {
+      const isFirstAssignment = !pickup.assignedCourierId || pickup.status === 'pending';
+      return setDoc(doc(db, 'notifications', makeSafeId('ntf')), {
+        targetUserId: newCourierId,
+        title: isFirstAssignment
+          ? `Pickup Baru · ${pickup.ticketCode}`
+          : `Penugasan Ulang · ${pickup.ticketCode}`,
+        message: `${pickup.customerName}${pickup.district ? ` (${pickup.district})` : ''} — ${pickup.packageCount} koli.`.slice(0, 320),
+        type: (isFirstAssignment ? 'new_pickup' : 'reassigned') as NotificationType,
+        pickupId: pickup.id,
+        ticketCode: pickup.ticketCode,
+        isRead: false,
+        createdById: actor.uid,
+        createdAt: serverTimestamp(),
+      }).catch(() => undefined);
+    })
+  );
+
+  return committedItems.length;
 }
 
 export async function updateCourierPickupStatus(
@@ -936,29 +1067,7 @@ export async function updateCourierPickupStatus(
     | { status: 'picked_up'; proofPhotoUrl?: string; proofNote?: string }
     | { status: 'failed'; proofPhotoUrl?: string; failureReason: string; proofNote?: string }
 ): Promise<void> {
-  let effectiveRole: UserRole = actor.role;
-  let effectiveName = actor.displayName;
-  try {
-    const freshUserSnap = await getDoc(doc(db, 'users', actor.uid));
-    if (freshUserSnap.exists()) {
-      const freshData = freshUserSnap.data();
-      if (freshData.isActive === false) {
-        throw new Error('Akun Anda sedang dinonaktifkan oleh Control Tower Lead.');
-      }
-      if (typeof freshData.role === 'string' && freshData.role) {
-        effectiveRole = freshData.role as UserRole;
-      }
-      if (typeof freshData.displayName === 'string' && freshData.displayName.trim()) {
-        effectiveName = freshData.displayName.trim();
-      }
-    }
-  } catch (err) {
-    if (err instanceof Error && err.message.includes('dinonaktifkan')) {
-      throw err;
-    }
-  }
-
-  const safeActorName = (effectiveName || 'Petugas Pickup').slice(0, FIELD_LIMITS.displayNameMax);
+  const { effectiveRole, safeActorName } = await resolveFreshActorIdentity(actor);
   const logId = makeSafeId('log');
   const batch = writeBatch(db);
   const pickupRef = doc(db, 'pickups', pickup.id);

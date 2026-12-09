@@ -38,7 +38,6 @@ interface PickupDetailModalProps {
   currentUser?: UserProfile;
   courierIdentityKeys?: string[];
   onClose: () => void;
-  onReassign?: () => void;
   onEdit?: () => void;
   onSuccess?: (message: string) => void;
 }
@@ -51,7 +50,6 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
   currentUser,
   courierIdentityKeys,
   onClose,
-  onReassign,
   onEdit,
   onSuccess,
 }) => {
@@ -724,15 +722,6 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
                 >
                   <Edit3 className="w-3.5 h-3.5" />
                   Edit Data Pickup
-                </button>
-              )}
-              {onReassign && pickup.status !== 'picked_up' && pickup.status !== 'failed' && (
-                <button
-                  type="button"
-                  onClick={onReassign}
-                  className="rounded-lg bg-[#C83232] px-4 py-2 text-xs font-semibold text-white hover:bg-[#A82424]"
-                >
-                  Tugaskan Ulang ke Kurir Lain
                 </button>
               )}
               {canCorrectStatus && !showCorrectForm && (

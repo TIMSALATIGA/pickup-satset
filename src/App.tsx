@@ -43,7 +43,6 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { PickupDetailModal } from './components/PickupDetailModal';
 import { PickupListWorkspace } from './components/PickupListWorkspace';
-import { ReassignModal } from './components/ReassignModal';
 import { SuperadminWorkspace } from './components/SuperadminWorkspace';
 import { OperationType, auth, db, googleProvider, handleFirestoreError } from './firebase';
 import {
@@ -113,7 +112,6 @@ export default function App() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
   const [selectedPickup, setSelectedPickup] = useState<PickupRequest | null>(null);
-  const [reassignTarget, setReassignTarget] = useState<PickupRequest | null>(null);
   const [editTarget, setEditTarget] = useState<PickupRequest | null>(null);
   const [reopenTarget, setReopenTarget] = useState<PickupRequest | null>(null);
   const [reopening, setReopening] = useState(false);
@@ -370,8 +368,13 @@ export default function App() {
 
   const courierIdentityKeys = useMemo(() => {
     if (!profile) return [];
+    const normalizedEmail = profile.email.trim().toLowerCase();
     const matchedFromStaff = staffAccounts
-      .filter((s) => s.linkedUid === profile.uid)
+      .filter(
+        (s) =>
+          s.linkedUid === profile.uid ||
+          (!s.linkedUid && normalizedEmail && s.email.trim().toLowerCase() === normalizedEmail)
+      )
       .map((s) => s.id);
     return Array.from(
       new Set([
@@ -995,7 +998,6 @@ export default function App() {
                 couriers={staffAccounts}
                 activeTaskCountByCourier={activeTaskCountByCourier}
                 onSelectPickup={setSelectedPickup}
-                onRequestReassign={setReassignTarget}
                 onRequestEdit={setEditTarget}
               />
             )}
@@ -1030,7 +1032,6 @@ export default function App() {
                 couriers={staffAccounts}
                 courierLocations={courierLocations}
                 onSelectPickup={setSelectedPickup}
-                onRequestReassign={setReassignTarget}
                 onRequestEdit={setEditTarget}
                 onRequestReopen={
                   canReopenFailedPickups(profile.role)
@@ -1099,25 +1100,6 @@ export default function App() {
                 }
               : undefined
           }
-          onReassign={
-            canManagePickups
-              ? () => {
-                  setReassignTarget(activeSelectedPickup);
-                  setSelectedPickup(null);
-                }
-              : undefined
-          }
-        />
-      )}
-
-      {reassignTarget && (
-        <ReassignModal
-          pickup={reassignTarget}
-          actor={profile}
-          couriers={staffAccounts}
-          activeTaskCountByCourier={activeTaskCountByCourier}
-          onClose={() => setReassignTarget(null)}
-          onSuccess={showToast}
         />
       )}
 

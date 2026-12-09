@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ArrowRightLeft,
   Camera,
   Download,
   Edit3,
@@ -26,7 +25,6 @@ interface AdminMonitorWorkspaceProps {
   couriers: StaffAccount[];
   courierLocations: CourierLocation[];
   onSelectPickup: (pickup: PickupRequest) => void;
-  onRequestReassign: (pickup: PickupRequest) => void;
   onRequestEdit: (pickup: PickupRequest) => void;
   onRequestReopen?: (pickup: PickupRequest) => void;
 }
@@ -36,7 +34,6 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
   couriers,
   courierLocations,
   onSelectPickup,
-  onRequestReassign,
   onRequestEdit,
   onRequestReopen,
 }) => {
@@ -381,7 +378,6 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
                 ) : (
                   filteredPickups.map((p) => {
                     const meta = STATUS_META[p.status];
-                    const canReassign = p.status !== 'picked_up' && p.status !== 'failed';
                     return (
                       <tr key={p.id} className="hover:bg-slate-50/70">
                         <td className="py-3 px-4 font-mono tabular-nums">
@@ -417,16 +413,6 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
                               <Edit3 className="w-3 h-3" />
                               Edit
                             </button>
-                            {canReassign && (
-                              <button
-                                type="button"
-                                onClick={() => onRequestReassign(p)}
-                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                              >
-                                <ArrowRightLeft className="w-3 h-3" />
-                                Alih
-                              </button>
-                            )}
                             {onRequestReopen && p.status === 'failed' && (
                               <button
                                 type="button"

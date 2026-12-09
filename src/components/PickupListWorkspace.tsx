@@ -6,12 +6,14 @@ import {
   Inbox,
   Plus,
   Search,
+  Undo2,
   UserCheck,
 } from 'lucide-react';
 import {
   assignPickupsBatch,
   getTodayDateKey,
   reassignPickupCourier,
+  returnPickupToBucket,
 } from '../services/firestoreService';
 import {
   PickupRequest,
@@ -58,6 +60,7 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
   const [rightScope, setRightScope] = useState<'active' | 'all'>('active');
 
   const [assigningId, setAssigningId] = useState<string | null>(null);
+  const [returningId, setReturningId] = useState<string | null>(null);
   const [bulkAssigning, setBulkAssigning] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(
     null
@@ -144,6 +147,13 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
   };
 
   const handleAssignSingle = async (pickup: PickupRequest) => {
+    if (pickup.status !== 'pending' && pickup.status !== 'reassigned_needed') {
+      setFeedback({
+        kind: 'error',
+        text: 'Kembalikan task ini ke Bucket Pickup List terlebih dahulu sebelum menugaskan ke kurir lain.',
+      });
+      return;
+    }
     if (!selectedCourier) {
       promptSelectCourier();
       return;
@@ -178,17 +188,48 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
     }
   };
 
+  const handleReturnToBucket = async (pickup: PickupRequest) => {
+    setFeedback(null);
+    setReturningId(pickup.id);
+    try {
+      await returnPickupToBucket(currentUser, pickup);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(pickup.id);
+        return next;
+      });
+      setFeedback({
+        kind: 'success',
+        text: `Task ${pickup.customerName} (${pickup.ticketCode}) dikembalikan ke Bucket Pickup List.`,
+      });
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Gagal mengembalikan task ke Bucket Pickup List.',
+      });
+    } finally {
+      setReturningId(null);
+    }
+  };
+
   const handleAssignSelectedBulk = async () => {
     setActionsOpen(false);
     if (!selectedCourier) {
       promptSelectCourier();
       return;
     }
-    const chosenPickups = leftPickups.filter((p) => selectedIds.has(p.id));
+    const chosenPickups = leftPickups.filter(
+      (p) =>
+        selectedIds.has(p.id) &&
+        (p.status === 'pending' || p.status === 'reassigned_needed')
+    );
     if (chosenPickups.length === 0) {
       setFeedback({
         kind: 'error',
-        text: 'Centang minimal 1 task di kolom Pickup list terlebih dahulu.',
+        text: 'Centang minimal 1 task di antrean Bucket Pickup list terlebih dahulu.',
       });
       return;
     }
@@ -446,8 +487,14 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
               <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
                 {leftPickups.map((p) => {
                   const meta = STATUS_META[p.status];
-                  const isAssignable = p.status !== 'picked_up' && p.status !== 'failed';
-                  const isChecked = selectedIds.has(p.id);
+                  const isInBucket =
+                    p.status === 'pending' || p.status === 'reassigned_needed';
+                  const isHeldByCourier =
+                    !isInBucket &&
+                    p.status !== 'picked_up' &&
+                    p.status !== 'failed' &&
+                    Boolean(p.assignedCourierId);
+                  const isChecked = isInBucket && selectedIds.has(p.id);
                   const alreadySameCourier =
                     selectedCourier !== null &&
                     ((Boolean(selectedCourier.linkedUid) &&
@@ -461,7 +508,7 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
                         isChecked ? 'bg-[#E2EDF1]/50' : 'bg-white hover:bg-slate-50'
                       }`}
                     >
-                      {isAssignable ? (
+                      {isInBucket ? (
                         <input
                           type="checkbox"
                           checked={isChecked}
@@ -509,7 +556,7 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
                         </div>
                       </button>
 
-                      {isAssignable && (
+                      {isInBucket && (
                         <button
                           type="button"
                           disabled={assigningId === p.id || alreadySameCourier}
@@ -526,9 +573,21 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
                             ? 'Menugaskan...'
                             : alreadySameCourier
                               ? 'Sudah di Kurir Ini'
-                              : p.assignedCourierId
-                                ? 'Alihkan'
-                                : 'Assign'}
+                              : 'Assign'}
+                        </button>
+                      )}
+
+                      {isHeldByCourier && (
+                        <button
+                          type="button"
+                          disabled={returningId === p.id}
+                          onClick={() => handleReturnToBucket(p)}
+                          className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap transition-colors"
+                        >
+                          <Undo2 className="w-3.5 h-3.5 shrink-0" />
+                          {returningId === p.id
+                            ? 'Mengembalikan...'
+                            : 'Kembalikan ke Pickup List'}
                         </button>
                       )}
                     </div>
@@ -647,34 +706,56 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
               <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
                 {courierTasks.map((p) => {
                   const meta = STATUS_META[p.status];
+                  const canReturnToBucket =
+                    p.status !== 'picked_up' &&
+                    p.status !== 'failed' &&
+                    Boolean(p.assignedCourierId);
                   return (
-                    <button
+                    <div
                       key={p.id}
-                      type="button"
-                      onClick={() => onSelectPickup(p)}
-                      className="w-full p-3.5 text-left bg-white hover:bg-[#E2EDF1]/35 transition-colors block"
+                      className="p-3.5 bg-white hover:bg-[#E2EDF1]/25 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                        <span className="font-mono font-bold text-[#0F3D4C] tabular-nums">
-                          {p.ticketCode}
-                        </span>
-                        <span className={`font-bold ${meta.textClass}`}>{meta.label}</span>
-                      </div>
-                      <div className="text-sm font-bold text-slate-900 mt-0.5 truncate">
-                        {p.customerName}
-                      </div>
-                      <div className="text-xs text-slate-600 line-clamp-2 mt-0.5">
-                        {p.address}
-                        {p.district ? ` (Kec. ${p.district})` : ''}
-                      </div>
-                      <div className="text-[11px] text-slate-500 mt-1 tabular-nums flex flex-wrap gap-x-2">
-                        <span>
-                          {p.packageCount} koli · {p.estimatedWeightKg} kg
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>Input: {formatInputOperatorLabel(p.inputOperatorName)}</span>
-                      </div>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelectPickup(p)}
+                        className="flex-1 min-w-0 text-left group"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                          <span className="font-mono font-bold text-[#0F3D4C] tabular-nums">
+                            {p.ticketCode}
+                          </span>
+                          <span className={`font-bold ${meta.textClass}`}>{meta.label}</span>
+                        </div>
+                        <div className="text-sm font-bold text-slate-900 group-hover:text-[#0F3D4C] group-hover:underline mt-0.5 truncate">
+                          {p.customerName}
+                        </div>
+                        <div className="text-xs text-slate-600 line-clamp-2 mt-0.5">
+                          {p.address}
+                          {p.district ? ` (Kec. ${p.district})` : ''}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-1 tabular-nums flex flex-wrap gap-x-2">
+                          <span>
+                            {p.packageCount} koli · {p.estimatedWeightKg} kg
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>Input: {formatInputOperatorLabel(p.inputOperatorName)}</span>
+                        </div>
+                      </button>
+
+                      {canReturnToBucket && (
+                        <button
+                          type="button"
+                          disabled={returningId === p.id}
+                          onClick={() => handleReturnToBucket(p)}
+                          className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap transition-colors"
+                        >
+                          <Undo2 className="w-3.5 h-3.5 shrink-0" />
+                          {returningId === p.id
+                            ? 'Mengembalikan...'
+                            : 'Kembalikan ke Pickup List'}
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>

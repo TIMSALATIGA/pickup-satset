@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowRightLeft,
   Check,
   ClipboardPaste,
   Copy,
@@ -36,7 +35,6 @@ interface CSWorkspaceProps {
   couriers: StaffAccount[];
   activeTaskCountByCourier: Record<string, number>;
   onSelectPickup: (pickup: PickupRequest) => void;
-  onRequestReassign: (pickup: PickupRequest) => void;
   onRequestEdit: (pickup: PickupRequest) => void;
 }
 
@@ -46,7 +44,6 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
   couriers,
   activeTaskCountByCourier,
   onSelectPickup,
-  onRequestReassign,
   onRequestEdit,
 }) => {
   const activeCouriers = useMemo(
@@ -578,7 +575,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
               ) : (
                 filteredPickups.map((p) => {
                   const meta = STATUS_META[p.status];
-                  const canReassign = p.status !== 'picked_up' && p.status !== 'failed';
+                  const canEdit = p.status !== 'picked_up' && p.status !== 'failed';
                   return (
                     <div
                       key={p.id}
@@ -619,7 +616,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                       </button>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        {canReassign && (
+                        {canEdit && (
                           <button
                             type="button"
                             onClick={() => onRequestEdit(p)}
@@ -627,20 +624,6 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             Edit
-                          </button>
-                        )}
-                        {canReassign && (
-                          <button
-                            type="button"
-                            onClick={() => onRequestReassign(p)}
-                            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                              p.status === 'reassigned_needed'
-                                ? 'bg-[#C83232] text-white hover:bg-[#A82424]'
-                                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                            }`}
-                          >
-                            <ArrowRightLeft className="w-3.5 h-3.5" />
-                            Alihkan
                           </button>
                         )}
                         <button

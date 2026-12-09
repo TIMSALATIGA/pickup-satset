@@ -909,4 +909,119 @@ test('23. Unlinked active staff_accounts doc assigned to pickup matches verified
   await assertSucceeds(batch.commit());
 });
 
+test('24. Bucket Pickup List return flow: CS/Admin return assigned task to pending bucket (ALLOWED) while kurir/driver cannot (DENIED)', async () => {
+  const csDb = authedDb('cs_1', 'cs.pagi@dispatcher.jnesalatiga.local', true);
+  const csBatch = csDb.batch();
+  csBatch.update(csDb.collection('pickups').doc('p1'), {
+    status: 'pending',
+    assignedCourierId: '',
+    assignedCourierName: 'Belum Ditugaskan',
+    areaMismatchNote: '',
+    updatedAt: serverTs(),
+  });
+  csBatch.set(csDb.collection('pickups').doc('p1').collection('logs').doc('log_bucket_1'), {
+    action: 'status_changed',
+    actorId: 'cs_1',
+    actorName: 'Siti Dispatcher',
+    actorRole: 'cs',
+    fromCourierName: 'Andi Rider',
+    fromStatus: 'arrived',
+    toStatus: 'pending',
+    note: 'Task dikembalikan dari Andi Rider ke Bucket Pickup List oleh Siti Dispatcher.',
+    timestamp: serverTs(),
+  });
+  await assertSucceeds(csBatch.commit());
+
+  const adminDb = authedDb('admin_1', 'admin.salatiga@gmail.com');
+  const adminBatch = adminDb.batch();
+  adminBatch.update(adminDb.collection('pickups').doc('p_admin'), {
+    status: 'pending',
+    assignedCourierId: '',
+    assignedCourierName: 'Belum Ditugaskan',
+    areaMismatchNote: '',
+    updatedAt: serverTs(),
+  });
+  adminBatch.set(adminDb.collection('pickups').doc('p_admin').collection('logs').doc('log_bucket_2'), {
+    action: 'status_changed',
+    actorId: 'admin_1',
+    actorName: 'Hendra Admin',
+    actorRole: 'admin',
+    fromCourierName: 'Hendra Admin',
+    fromStatus: 'arrived',
+    toStatus: 'pending',
+    note: 'Task dikembalikan dari Hendra Admin ke Bucket Pickup List oleh Hendra Admin.',
+    timestamp: serverTs(),
+  });
+  await assertSucceeds(adminBatch.commit());
+
+  const kurirDb = authedDb('kurir_2', 'driver.dimas@gmail.com');
+  await assertFails(
+    kurirDb.collection('pickups').doc('p_legacy').update({
+      status: 'pending',
+      assignedCourierId: '',
+      assignedCourierName: 'Belum Ditugaskan',
+      updatedAt: serverTs(),
+    })
+  );
+});
+
+test('25. Legacy task with untouched empty inputOperatorName and mixed-case unlinked staff email can be completed by assigned driver -> ALLOWED', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = tsNow();
+    await db.collection('staff_accounts').doc('stf_mixedcase_driver').set({
+      email: 'Driver.Dimas@GMAIL.COM',
+      displayName: 'Dimas Driver',
+      phone: '081226011103',
+      role: 'driver',
+      isActive: true,
+      createdByUid: 'super_1',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection('pickups').doc('p_legacy_mixed').set({
+      ticketCode: 'SLG-20261209-303',
+      customerName: 'Toko Lawas Mixed Case',
+      customerPhone: '081234567896',
+      address: 'Jl. Diponegoro No. 88, Salatiga',
+      lat: -7.3264,
+      lng: 110.4996,
+      packageCount: 2,
+      estimatedWeightKg: 4,
+      status: 'assigned',
+      assignedCourierId: 'stf_mixedcase_driver',
+      assignedCourierName: 'Dimas Driver',
+      createdById: 'cs_1',
+      createdByName: 'Siti Dispatcher',
+      inputOperatorName: '',
+      reassignmentCount: 0,
+      dateKey: '2026-12-09',
+      assignedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const driverDb = authedDb('kurir_2', 'driver.dimas@gmail.com');
+  const batch = driverDb.batch();
+  batch.update(driverDb.collection('pickups').doc('p_legacy_mixed'), {
+    status: 'picked_up',
+    proofNote: 'Sukses tanpa foto',
+    pickedUpAt: serverTs(),
+    updatedAt: serverTs(),
+  });
+  batch.set(
+    driverDb.collection('pickups').doc('p_legacy_mixed').collection('logs').doc('log_mixed_done'),
+    {
+      action: 'completed',
+      actorId: 'kurir_2',
+      actorName: 'Dimas Driver',
+      actorRole: 'driver',
+      note: 'Pickup selesai oleh kurir yang ditugaskan.',
+      timestamp: serverTs(),
+    }
+  );
+  await assertSucceeds(batch.commit());
+});
+
 assert.ok(true);
