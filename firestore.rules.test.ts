@@ -192,6 +192,40 @@ async function seedFixtureData() {
       dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/',
       createdAt: now,
     });
+
+    await db.collection('staff_accounts').doc('stf_legacy_kurir1').set({
+      email: 'kurir.andi@gmail.com',
+      displayName: 'Andi Rider',
+      phone: '081226011101',
+      role: 'kurir',
+      isActive: true,
+      linkedUid: 'kurir_1',
+      createdByUid: 'super_1',
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await db.collection('pickups').doc('p_legacy').set({
+      ticketCode: 'SLG-20261208-104',
+      customerName: 'Toko Oleh-oleh Legacy',
+      customerPhone: '081322334455',
+      address: 'Jl. Imam Bonjol No. 5, Sidorejo',
+      district: 'Sidorejo',
+      lat: -7.321,
+      lng: 110.495,
+      packageCount: 1,
+      estimatedWeightKg: 1.5,
+      status: 'assigned',
+      assignedCourierId: 'stf_legacy_kurir1',
+      assignedCourierName: 'Andi Rider',
+      createdById: 'cs_1',
+      createdByName: 'Siti Dispatcher',
+      reassignmentCount: 0,
+      dateKey: '2026-12-08',
+      assignedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
   });
 }
 
@@ -318,19 +352,10 @@ test('6. Superadmin attempts to set status picked_up -> DENIED', async () => {
   );
 });
 
-test('7. Assigned courier attempts picked_up without valid proof photo -> DENIED', async () => {
+test('7. Assigned courier completes picked_up or failed without photo (ALLOWED) while invalid/mismatched proofPhotoUrl remains DENIED', async () => {
   const db = authedDb('kurir_1', 'kurir.andi@gmail.com');
 
-  // Missing proofPhotoUrl
-  await assertFails(
-    db.collection('pickups').doc('p1').update({
-      status: 'picked_up',
-      pickedUpAt: serverTs(),
-      updatedAt: serverTs(),
-    })
-  );
-
-  // Non-existent proof document
+  // Non-existent proof document -> DENIED
   await assertFails(
     db.collection('pickups').doc('p1').update({
       status: 'picked_up',
@@ -341,13 +366,54 @@ test('7. Assigned courier attempts picked_up without valid proof photo -> DENIED
     })
   );
 
-  // Mismatched proof belonging to pickup p2
+  // Mismatched proof belonging to pickup p2 -> DENIED
   await assertFails(
     db.collection('pickups').doc('p1').update({
       status: 'picked_up',
       proofPhotoUrl: 'fsproof://proof_p2',
       proofNote: 'Foto pickup lain',
       pickedUpAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Empty proofPhotoUrl string -> DENIED
+  await assertFails(
+    db.collection('pickups').doc('p1').update({
+      status: 'picked_up',
+      proofPhotoUrl: '',
+      pickedUpAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Invalid proof on failed -> DENIED
+  await assertFails(
+    db.collection('pickups').doc('p1').update({
+      status: 'failed',
+      failureReason: 'Toko / Rumah Tutup',
+      proofPhotoUrl: 'fsproof://missing_proof',
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Completed picked_up WITHOUT proofPhotoUrl -> ALLOWED
+  await assertSucceeds(
+    db.collection('pickups').doc('p1').update({
+      status: 'picked_up',
+      proofNote: 'Selesai tanpa foto',
+      pickedUpAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Failed WITHOUT proofPhotoUrl -> ALLOWED
+  const adminDb = authedDb('admin_1', 'admin.salatiga@gmail.com');
+  await assertSucceeds(
+    adminDb.collection('pickups').doc('p_admin').update({
+      status: 'failed',
+      failureReason: 'Toko / Rumah Tutup',
+      proofNote: 'Tutup tanpa foto',
       updatedAt: serverTs(),
     })
   );
@@ -454,6 +520,161 @@ test('14. Hub & Traffic Admin explicitly assigned as pickup officer completes ow
       proofPhotoUrl: 'fsproof://proof_p_admin',
       proofNote: 'Diambil langsung oleh Hub & Traffic Admin saat backup lapangan',
       pickedUpAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+});
+
+test('15. Legacy courier without inviteId completes task assigned to staff_accounts doc linked via linkedUid -> ALLOWED', async () => {
+  const kurir1Db = authedDb('kurir_1', 'kurir.andi@gmail.com');
+  await assertSucceeds(
+    kurir1Db.collection('pickups').doc('p_legacy').update({
+      status: 'picked_up',
+      proofNote: 'Legacy staff_accounts linkedUid match',
+      pickedUpAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  const kurir2Db = authedDb('kurir_2', 'driver.dimas@gmail.com');
+  await assertFails(kurir2Db.collection('pickups').doc('p_legacy').get());
+});
+
+test('16. Re-open failed task to pending by superadmin, atasan, and admin with atomic reopened log -> ALLOWED', async () => {
+  const actors: Array<{
+    uid: string;
+    email: string;
+    name: string;
+    role: string;
+    reopenId: string;
+  }> = [
+    {
+      uid: 'super_1',
+      email: 'jnesala3@gmail.com',
+      name: 'Control Tower Lead',
+      role: 'superadmin',
+      reopenId: 'rop_super_1',
+    },
+    {
+      uid: 'atasan_1',
+      email: 'atasan.salatiga@gmail.com',
+      name: 'Agus Branch Head',
+      role: 'atasan',
+      reopenId: 'rop_atasan_1',
+    },
+    {
+      uid: 'admin_1',
+      email: 'admin.salatiga@gmail.com',
+      name: 'Hendra Admin',
+      role: 'admin',
+      reopenId: 'rop_admin_1',
+    },
+  ];
+
+  for (const actor of actors) {
+    await testEnv.clearFirestore();
+    await seedFixtureData();
+
+    const db = authedDb(actor.uid, actor.email);
+    const batch = db.batch();
+    batch.update(db.collection('pickups').doc('p2'), {
+      status: 'pending',
+      assignedCourierId: '',
+      assignedCourierName: 'Belum Ditugaskan',
+      lastCorrectionId: actor.reopenId,
+      updatedAt: serverTs(),
+    });
+    batch.set(db.collection('pickups').doc('p2').collection('logs').doc(actor.reopenId), {
+      action: 'reopened',
+      actorId: actor.uid,
+      actorName: actor.name,
+      actorRole: actor.role,
+      fromStatus: 'failed',
+      toStatus: 'pending',
+      reason: 'Toko / Rumah Tutup',
+      note: `Task di-reopen oleh ${actor.name}. Alasan gagal sebelumnya: Toko / Rumah Tutup`,
+      timestamp: serverTs(),
+    });
+    await assertSucceeds(batch.commit());
+  }
+});
+
+test('17. Re-open failed task attempted by CS, kurir, or driver -> DENIED', async () => {
+  const unauthorized: Array<{
+    uid: string;
+    email: string;
+    name: string;
+    role: string;
+    isPassword?: boolean;
+  }> = [
+    {
+      uid: 'cs_1',
+      email: 'cs.pagi@dispatcher.jnesalatiga.local',
+      name: 'Siti Dispatcher',
+      role: 'cs',
+      isPassword: true,
+    },
+    {
+      uid: 'kurir_1',
+      email: 'kurir.andi@gmail.com',
+      name: 'Andi Rider',
+      role: 'kurir',
+    },
+    {
+      uid: 'kurir_2',
+      email: 'driver.dimas@gmail.com',
+      name: 'Dimas Driver',
+      role: 'driver',
+    },
+  ];
+
+  for (const actor of unauthorized) {
+    const db = authedDb(actor.uid, actor.email, Boolean(actor.isPassword));
+    const batch = db.batch();
+    batch.update(db.collection('pickups').doc('p2'), {
+      status: 'pending',
+      assignedCourierId: '',
+      assignedCourierName: 'Belum Ditugaskan',
+      lastCorrectionId: `rop_bad_${actor.uid}`,
+      updatedAt: serverTs(),
+    });
+    batch.set(
+      db.collection('pickups').doc('p2').collection('logs').doc(`rop_bad_${actor.uid}`),
+      {
+        action: 'reopened',
+        actorId: actor.uid,
+        actorName: actor.name,
+        actorRole: actor.role,
+        fromStatus: 'failed',
+        toStatus: 'pending',
+        reason: 'Mencoba reopen tanpa hak akses',
+        note: 'Reopen ilegal',
+        timestamp: serverTs(),
+      }
+    );
+    await assertFails(batch.commit());
+  }
+});
+
+test('18. Re-open failed task without atomic reopened log -> DENIED', async () => {
+  const adminDb = authedDb('admin_1', 'admin.salatiga@gmail.com');
+  await assertFails(
+    adminDb.collection('pickups').doc('p2').update({
+      status: 'pending',
+      assignedCourierId: '',
+      assignedCourierName: 'Belum Ditugaskan',
+      lastCorrectionId: 'rop_missing_log',
+      updatedAt: serverTs(),
+    })
+  );
+
+  const atasanDb = authedDb('atasan_1', 'atasan.salatiga@gmail.com');
+  await assertFails(
+    atasanDb.collection('pickups').doc('p2').update({
+      status: 'pending',
+      assignedCourierId: '',
+      assignedCourierName: 'Belum Ditugaskan',
+      lastCorrectionId: 'rop_missing_log_atasan',
       updatedAt: serverTs(),
     })
   );

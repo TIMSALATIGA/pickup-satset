@@ -290,6 +290,7 @@
             "assigned",
             "status_changed",
             "status_corrected",
+            "reopened",
             "area_mismatch",
             "reassigned",
             "completed",

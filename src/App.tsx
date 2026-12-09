@@ -21,6 +21,7 @@ import {
   ListChecks,
   LogOut,
   PackageCheck,
+  RotateCcw,
   Shield,
   Smartphone,
   Users,
@@ -43,6 +44,7 @@ import {
   mapNotification,
   mapPickup,
   mapStaffAccount,
+  reopenFailedPickup,
   resolveOrCreateUserProfile,
 } from './services/firestoreService';
 import {
@@ -53,6 +55,7 @@ import {
   StaffAccount,
   UserProfile,
   UserRole,
+  canReopenFailedPickups,
   formatAccountIdentifier,
   isFieldAgentRole,
   usernameToDispatcherEmail,
@@ -94,6 +97,10 @@ export default function App() {
   const [selectedPickup, setSelectedPickup] = useState<PickupRequest | null>(null);
   const [reassignTarget, setReassignTarget] = useState<PickupRequest | null>(null);
   const [editTarget, setEditTarget] = useState<PickupRequest | null>(null);
+  const [reopenTarget, setReopenTarget] = useState<PickupRequest | null>(null);
+  const [reopening, setReopening] = useState(false);
+  const [reopenError, setReopenError] = useState('');
+  const [legacyStaffIds, setLegacyStaffIds] = useState<string[]>([]);
   const [toastMessage, setToastMessage] = useState('');
 
   useEffect(() => {
@@ -144,7 +151,15 @@ export default function App() {
 
     // 1. Pickups listener
     if (isFieldAgent) {
-      const courierKeys = profile.inviteId ? [uid, profile.inviteId] : [uid];
+      const courierKeys = Array.from(
+        new Set(
+          [
+            uid,
+            ...(profile.inviteId ? [profile.inviteId] : []),
+            ...legacyStaffIds,
+          ].filter(Boolean)
+        )
+      ).slice(0, 10);
       const qPickups = query(
         collection(db, 'pickups'),
         where('assignedCourierId', 'in', courierKeys),
@@ -181,7 +196,7 @@ export default function App() {
       );
     }
 
-    // 2. Staff Accounts (for CS, Admin, Atasan, Superadmin)
+    // 2. Staff Accounts (for CS, Admin, Atasan, Superadmin) or own invite lookup for legacy field agents
     if (!isFieldAgent) {
       const qStaff = query(collection(db, 'staff_accounts'), limit(100));
       unsubs.push(
@@ -194,6 +209,31 @@ export default function App() {
             setStaffAccounts(list);
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'staff_accounts')
+        )
+      );
+    } else if (!profile.inviteId && profile.email) {
+      const qOwnStaff = query(
+        collection(db, 'staff_accounts'),
+        where('email', '==', profile.email.toLowerCase()),
+        limit(5)
+      );
+      unsubs.push(
+        onSnapshot(
+          qOwnStaff,
+          (snap) => {
+            const matchedIds = snap.docs
+              .filter((d) => {
+                const linkedUid = d.data()?.linkedUid;
+                return !linkedUid || linkedUid === uid;
+              })
+              .map((d) => d.id);
+            setLegacyStaffIds((prev) =>
+              prev.length === matchedIds.length && prev.every((v, i) => v === matchedIds[i])
+                ? prev
+                : matchedIds
+            );
+          },
+          () => undefined
         )
       );
     }
@@ -259,7 +299,22 @@ export default function App() {
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [authReady, authStatus, profile]);
+  }, [authReady, authStatus, profile, legacyStaffIds]);
+
+  const courierIdentityKeys = useMemo(() => {
+    if (!profile) return [];
+    const matchedFromStaff = staffAccounts
+      .filter((s) => s.linkedUid === profile.uid)
+      .map((s) => s.id);
+    return Array.from(
+      new Set([
+        profile.uid,
+        ...(profile.inviteId ? [profile.inviteId] : []),
+        ...matchedFromStaff,
+        ...legacyStaffIds,
+      ])
+    );
+  }, [profile, staffAccounts, legacyStaffIds]);
 
   const activeTaskCountByCourier = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -357,6 +412,23 @@ export default function App() {
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(''), 4000);
+  };
+
+  const handleConfirmReopen = async () => {
+    if (!profile || !reopenTarget || reopening) return;
+    setReopening(true);
+    setReopenError('');
+    try {
+      await reopenFailedPickup(profile, reopenTarget);
+      showToast(
+        `Order ${reopenTarget.ticketCode} di-reopen ke Menunggu Penugasan dan muncul kembali di Pickup List.`
+      );
+      setReopenTarget(null);
+    } catch (err) {
+      setReopenError(err instanceof Error ? err.message : 'Gagal melakukan Re-open order.');
+    } finally {
+      setReopening(false);
+    }
   };
 
   if (authStatus === 'loading') {
@@ -724,6 +796,7 @@ export default function App() {
             {activeView === 'kurir' && (
               <CourierMobilePWA
                 currentUser={profile}
+                courierIdentityKeys={courierIdentityKeys}
                 pickups={pickups}
                 courierLocations={courierLocations}
                 onSelectPickup={setSelectedPickup}
@@ -738,6 +811,14 @@ export default function App() {
                 onSelectPickup={setSelectedPickup}
                 onRequestReassign={setReassignTarget}
                 onRequestEdit={setEditTarget}
+                onRequestReopen={
+                  canReopenFailedPickups(profile.role)
+                    ? (p) => {
+                        setReopenError('');
+                        setReopenTarget(p);
+                      }
+                    : undefined
+                }
               />
             )}
 
@@ -748,6 +829,14 @@ export default function App() {
                 courierLocations={courierLocations}
                 onSelectPickup={setSelectedPickup}
                 onRequestEdit={canManagePickups ? setEditTarget : undefined}
+                onRequestReopen={
+                  canReopenFailedPickups(profile.role)
+                    ? (p) => {
+                        setReopenError('');
+                        setReopenTarget(p);
+                      }
+                    : undefined
+                }
                 onOpenCreateOrder={
                   canManagePickups ? () => setActiveView('cs') : undefined
                 }
@@ -770,6 +859,7 @@ export default function App() {
         <PickupDetailModal
           pickup={selectedPickup}
           currentUser={profile}
+          courierIdentityKeys={courierIdentityKeys}
           onClose={() => setSelectedPickup(null)}
           onSuccess={(msg) => {
             showToast(msg);
@@ -816,6 +906,65 @@ export default function App() {
           onClose={() => setEditTarget(null)}
           onSuccess={showToast}
         />
+      )}
+
+      {reopenTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 bg-amber-50/70 flex items-center gap-2.5">
+              <RotateCcw className="w-4 h-4 text-amber-800 shrink-0" />
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Re-open Order Gagal Pickup
+                </h3>
+                <p className="text-[11px] font-mono text-slate-600">
+                  {reopenTarget.ticketCode} · {reopenTarget.customerName}
+                </p>
+              </div>
+            </div>
+            <div className="p-5 space-y-3 text-xs text-slate-600 leading-relaxed">
+              <p>
+                Order ini akan dikembalikan ke status{' '}
+                <strong className="text-slate-900">Menunggu Penugasan</strong> dan muncul kembali di{' '}
+                <strong className="text-slate-900">Pickup List</strong> untuk ditugaskan ulang.
+              </p>
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-900">
+                <strong>Alasan Gagal Sebelumnya:</strong>{' '}
+                {reopenTarget.failureReason || 'Gagal pickup sebelumnya'}
+                <div className="text-[11px] text-red-700 mt-1">
+                  Alasan ini tetap tersimpan permanen pada entri riwayat (audit log).
+                </div>
+              </div>
+              {reopenError && (
+                <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-[#C83232]">
+                  {reopenError}
+                </p>
+              )}
+            </div>
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={reopening}
+                onClick={() => {
+                  setReopenTarget(null);
+                  setReopenError('');
+                }}
+                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={reopening}
+                onClick={handleConfirmReopen}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F3D4C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A2C37] disabled:opacity-60"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {reopening ? 'Memproses...' : 'Ya, Re-open ke Pending'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

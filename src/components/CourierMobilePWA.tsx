@@ -24,6 +24,7 @@ import { ProofImage } from './ProofImage';
 
 interface CourierMobilePWAProps {
   currentUser: UserProfile;
+  courierIdentityKeys?: string[];
   pickups: PickupRequest[];
   courierLocations: CourierLocation[];
   onSelectPickup: (pickup: PickupRequest) => void;
@@ -33,6 +34,7 @@ type MobileTab = 'tasks' | 'map' | 'history' | 'account';
 
 export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
   currentUser,
+  courierIdentityKeys,
   pickups,
   courierLocations,
   onSelectPickup,
@@ -49,12 +51,13 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
   const lastPushAtRef = useRef<number>(0);
 
   const myTasks = useMemo(() => {
-    return pickups.filter(
-      (p) =>
-        p.assignedCourierId === currentUser.uid ||
-        (currentUser.inviteId && p.assignedCourierId === currentUser.inviteId)
-    );
-  }, [pickups, currentUser]);
+    const keys = new Set<string>([
+      currentUser.uid,
+      ...(currentUser.inviteId ? [currentUser.inviteId] : []),
+      ...(courierIdentityKeys || []),
+    ]);
+    return pickups.filter((p) => keys.has(p.assignedCourierId));
+  }, [pickups, currentUser, courierIdentityKeys]);
 
   const activeTasks = useMemo(
     () =>

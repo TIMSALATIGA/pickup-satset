@@ -91,13 +91,18 @@ service cloud.firestore {
     }
 
     function isAssignedCourier(assignedCourierId) {
-      return assignedCourierId is string
-        && assignedCourierId.size() >= 1
+      return isValidId(assignedCourierId)
         && (
-          assignedCourierId == request.auth.uid || (
+          assignedCourierId == request.auth.uid ||
+          (
             userDocExists() &&
             currentUserData().keys().hasAny(['inviteId']) &&
             assignedCourierId == currentUserData().inviteId
+          ) ||
+          (
+            exists(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)) &&
+            get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.keys().hasAny(['linkedUid']) &&
+            get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.linkedUid == request.auth.uid
           )
         );
     }
@@ -212,9 +217,8 @@ service cloud.firestore {
         && (!data.keys().hasAny(['assignedAt']) || data.assignedAt is timestamp)
         && (!data.keys().hasAny(['pickedUpAt']) || data.pickedUpAt is timestamp)
         && (data.status != 'picked_up' || (
-          data.keys().hasAll(['proofPhotoUrl', 'pickedUpAt'])
-          && data.proofPhotoUrl is string
-          && data.proofPhotoUrl.matches('^fsproof://[a-zA-Z0-9_\\-]+$')
+          data.keys().hasAll(['pickedUpAt'])
+          && data.pickedUpAt is timestamp
           && data.assignedCourierId.size() >= 1
         ))
         && (data.status != 'failed' || (
@@ -229,7 +233,7 @@ service cloud.firestore {
     function isValidPickupLog(data) {
       return data.keys().hasAll(['action', 'actorId', 'actorName', 'actorRole', 'note', 'timestamp'])
         && data.keys().hasOnly(['action', 'actorId', 'actorName', 'actorRole', 'fromCourierName', 'toCourierName', 'fromStatus', 'toStatus', 'reason', 'note', 'timestamp'])
-        && data.action in ['created', 'assigned', 'status_changed', 'status_corrected', 'area_mismatch', 'reassigned', 'completed', 'failed']
+        && data.action in ['created', 'assigned', 'status_changed', 'status_corrected', 'reopened', 'area_mismatch', 'reassigned', 'completed', 'failed']
         && data.actorId is string && isValidId(data.actorId)
         && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80
         && data.actorRole is string && isValidRole(data.actorRole)
@@ -242,6 +246,11 @@ service cloud.firestore {
           data.keys().hasAll(['fromStatus', 'toStatus', 'reason'])
           && data.fromStatus != data.toStatus
           && data.toStatus != 'picked_up'
+        ))
+        && (data.action != 'reopened' || (
+          data.keys().hasAll(['fromStatus', 'toStatus', 'reason'])
+          && data.fromStatus == 'failed'
+          && data.toStatus == 'pending'
         ))
         && data.note is string && data.note.size() <= 400
         && data.timestamp is timestamp;
@@ -394,13 +403,13 @@ service cloud.firestore {
               (
                 incoming().status == 'picked_up'
                 && incoming().keys().hasAny(['pickedUpAt']) && incoming().pickedUpAt == request.time
-                && isValidProofForPickup(incoming().proofPhotoUrl, pickupId)
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['proofPhotoUrl']) || isValidProofForPickup(incoming().proofPhotoUrl, pickupId))
                 && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'proofPhotoUrl', 'proofNote', 'pickedUpAt', 'updatedAt'])
               ) ||
               (
                 incoming().status == 'failed'
                 && incoming().failureReason is string && incoming().failureReason.size() >= 3
-                && isValidProofForPickup(incoming().proofPhotoUrl, pickupId)
+                && (!incoming().diff(existing()).affectedKeys().hasAny(['proofPhotoUrl']) || isValidProofForPickup(incoming().proofPhotoUrl, pickupId))
                 && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'proofPhotoUrl', 'proofNote', 'failureReason', 'updatedAt'])
               )
             )
@@ -447,6 +456,29 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.reason is string
             && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.reason.size() >= 5
             && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.timestamp == request.time
+          ) ||
+          // Tier 5: Auditable Re-open of failed pickup back to pending by Operational Manager (superadmin, admin, atasan; requires atomic reopened log)
+          (
+            isOperationalManager()
+            && existing().status == 'failed'
+            && incoming().status == 'pending'
+            && incoming().assignedCourierId == ''
+            && incoming().assignedCourierName == 'Belum Ditugaskan'
+            && incoming().keys().hasAny(['lastCorrectionId'])
+            && isValidId(incoming().lastCorrectionId)
+            && incoming().diff(existing()).affectedKeys().hasAny(['lastCorrectionId'])
+            && incoming().diff(existing()).affectedKeys().hasAny(['status'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'lastCorrectionId', 'assignedCourierId', 'assignedCourierName', 'updatedAt'
+            ])
+            && existsAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId))
+            && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.action == 'reopened'
+            && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.actorId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.fromStatus == 'failed'
+            && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.toStatus == 'pending'
+            && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.reason is string
+            && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.reason.size() >= 5
+            && getAfter(/databases/$(database)/documents/pickups/$(pickupId)/logs/$(incoming().lastCorrectionId)).data.timestamp == request.time
           )
         );
       allow delete: if isVerified() && isSuperadmin();
@@ -469,7 +501,14 @@ service cloud.firestore {
               && getAfter(/databases/$(database)/documents/pickups/$(pickupId)).data.lastCorrectionId == logId
             ) ||
             (
+              incoming().action == 'reopened'
+              && isOperationalManager()
+              && getAfter(/databases/$(database)/documents/pickups/$(pickupId)).data.keys().hasAny(['lastCorrectionId'])
+              && getAfter(/databases/$(database)/documents/pickups/$(pickupId)).data.lastCorrectionId == logId
+            ) ||
+            (
               incoming().action != 'status_corrected'
+              && incoming().action != 'reopened'
               && (
                 isDispatcher() ||
                 (isCourier() && isAssignedCourier(getAfter(/databases/$(database)/documents/pickups/$(pickupId)).data.assignedCourierId))

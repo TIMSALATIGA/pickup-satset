@@ -28,6 +28,7 @@ interface AtasanDashboardProps {
   courierLocations: CourierLocation[];
   onSelectPickup: (pickup: PickupRequest) => void;
   onRequestEdit?: (pickup: PickupRequest) => void;
+  onRequestReopen?: (pickup: PickupRequest) => void;
   onOpenCreateOrder?: () => void;
 }
 
@@ -61,6 +62,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
   courierLocations,
   onSelectPickup,
   onRequestEdit,
+  onRequestReopen,
   onOpenCreateOrder,
 }) => {
   const todayKey = getTodayDateKey();
@@ -923,6 +925,16 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
                             >
                               <Edit3 className="w-3 h-3" />
                               Edit
+                            </button>
+                          )}
+                          {onRequestReopen && p.status === 'failed' && (
+                            <button
+                              type="button"
+                              onClick={() => onRequestReopen(p)}
+                              className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              Re-open
                             </button>
                           )}
                           <button

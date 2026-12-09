@@ -33,6 +33,7 @@ import {
   StaffAccount,
   UserProfile,
   UserRole,
+  canReopenFailedPickups,
 } from '../types';
 
 function toDate(val: unknown): Date | null {
@@ -677,6 +678,63 @@ export async function correctPickupStatus(
   }
 }
 
+export async function reopenFailedPickup(
+  actor: UserProfile,
+  pickup: PickupRequest
+): Promise<void> {
+  if (!canReopenFailedPickups(actor.role) || !actor.isActive) {
+    throw new Error(
+      'Hanya Control Tower Lead, Branch Head, atau Hub & Traffic Admin aktif yang dapat melakukan Re-open.'
+    );
+  }
+  if (pickup.status !== 'failed') {
+    throw new Error('Hanya task berstatus Gagal Pickup yang dapat di-Re-open.');
+  }
+
+  const prevReasonRaw = (pickup.failureReason || 'Gagal pickup sebelumnya').trim();
+  const reason = (
+    prevReasonRaw.length >= 5
+      ? prevReasonRaw
+      : `Alasan gagal sebelumnya: ${prevReasonRaw}`
+  ).slice(0, 300);
+
+  const reopenId = makeSafeId('rop');
+  const previousCourier = (pickup.assignedCourierName || '').trim();
+  const batch = writeBatch(db);
+
+  batch.update(doc(db, 'pickups', pickup.id), {
+    status: 'pending' as PickupStatus,
+    assignedCourierId: '',
+    assignedCourierName: 'Belum Ditugaskan',
+    lastCorrectionId: reopenId,
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'pickups', pickup.id, 'logs', reopenId), {
+    action: 'reopened' as PickupLogAction,
+    actorId: actor.uid,
+    actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
+    actorRole: actor.role,
+    ...(previousCourier
+      ? { fromCourierName: previousCourier.slice(0, FIELD_LIMITS.displayNameMax) }
+      : {}),
+    fromStatus: 'failed' as PickupStatus,
+    toStatus: 'pending' as PickupStatus,
+    reason,
+    note: `Task di-reopen ke Menunggu Penugasan oleh ${actor.displayName}. Alasan gagal sebelumnya: ${prevReasonRaw}`.slice(
+      0,
+      FIELD_LIMITS.notesMax
+    ),
+    timestamp: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `pickups/${pickup.id}`);
+  }
+}
+
 export async function reassignPickupCourier(
   actor: UserProfile,
   pickup: PickupRequest,
@@ -686,6 +744,26 @@ export async function reassignPickupCourier(
 ): Promise<void> {
   const cleanNote = (note || '').trim().slice(0, FIELD_LIMITS.notesMax);
   const isFirstAssignment = !pickup.assignedCourierId || pickup.status === 'pending';
+  const oldCourierId = (pickup.assignedCourierId || '').trim();
+
+  let oldCourierRecipientExists = false;
+  if (
+    !isFirstAssignment &&
+    oldCourierId &&
+    oldCourierId !== newCourierId &&
+    /^[a-zA-Z0-9_-]{1,128}$/.test(oldCourierId)
+  ) {
+    try {
+      const [userSnap, staffSnap] = await Promise.all([
+        getDoc(doc(db, 'users', oldCourierId)).catch(() => null),
+        getDoc(doc(db, 'staff_accounts', oldCourierId)).catch(() => null),
+      ]);
+      oldCourierRecipientExists = Boolean(userSnap?.exists() || staffSnap?.exists());
+    } catch {
+      oldCourierRecipientExists = false;
+    }
+  }
+
   const logId = makeSafeId('log');
   const notifNewId = makeSafeId('ntf');
   const batch = writeBatch(db);
@@ -711,22 +789,25 @@ export async function reassignPickupCourier(
       ? {}
       : { fromCourierName: pickup.assignedCourierName.slice(0, FIELD_LIMITS.displayNameMax) }),
     toCourierName: newCourierName.slice(0, FIELD_LIMITS.displayNameMax),
-    note:
+    note: (
       cleanNote ||
       (isFirstAssignment
         ? `Ditugaskan ke ${newCourierName} melalui Pickup List.`
-        : `Penugasan ulang dari ${pickup.assignedCourierName} ke ${newCourierName}.`),
+        : `Penugasan ulang dari ${pickup.assignedCourierName} ke ${newCourierName}.`)
+    ).slice(0, FIELD_LIMITS.notesMax),
     timestamp: serverTimestamp(),
   });
 
   batch.set(doc(db, 'notifications', notifNewId), {
     targetUserId: newCourierId,
-    title: isFirstAssignment
+    title: (isFirstAssignment
       ? `Pickup Baru · ${pickup.ticketCode}`
-      : `Penugasan Ulang · ${pickup.ticketCode}`,
-    message: isFirstAssignment
+      : `Penugasan Ulang · ${pickup.ticketCode}`
+    ).slice(0, 120),
+    message: (isFirstAssignment
       ? `Tugas pickup baru untuk Anda: ${pickup.customerName} (${pickup.district}).`
-      : `Tugas dialihkan kepada Anda: ${pickup.customerName} (${pickup.district}).`,
+      : `Tugas dialihkan kepada Anda: ${pickup.customerName} (${pickup.district}).`
+    ).slice(0, 320),
     type: (isFirstAssignment ? 'new_pickup' : 'reassigned') as NotificationType,
     pickupId: pickup.id,
     ticketCode: pickup.ticketCode,
@@ -735,12 +816,12 @@ export async function reassignPickupCourier(
     createdAt: serverTimestamp(),
   });
 
-  if (!isFirstAssignment && pickup.assignedCourierId && pickup.assignedCourierId !== newCourierId) {
+  if (oldCourierRecipientExists) {
     const notifOldId = makeSafeId('ntf');
     batch.set(doc(db, 'notifications', notifOldId), {
-      targetUserId: pickup.assignedCourierId,
-      title: `Tugas Dialihkan · ${pickup.ticketCode}`,
-      message: `Pickup ${pickup.customerName} telah dialihkan ke ${newCourierName}.`,
+      targetUserId: oldCourierId,
+      title: `Tugas Dialihkan · ${pickup.ticketCode}`.slice(0, 120),
+      message: `Pickup ${pickup.customerName} telah dialihkan ke ${newCourierName}.`.slice(0, 320),
       type: 'reassigned' as NotificationType,
       pickupId: pickup.id,
       ticketCode: pickup.ticketCode,
@@ -832,8 +913,8 @@ export async function updateCourierPickupStatus(
   payload:
     | { status: 'on_the_way' | 'arrived' }
     | { status: 'reassigned_needed'; areaMismatchNote: string }
-    | { status: 'picked_up'; proofPhotoUrl: string; proofNote?: string }
-    | { status: 'failed'; proofPhotoUrl: string; failureReason: string; proofNote?: string }
+    | { status: 'picked_up'; proofPhotoUrl?: string; proofNote?: string }
+    | { status: 'failed'; proofPhotoUrl?: string; failureReason: string; proofNote?: string }
 ): Promise<void> {
   const logId = makeSafeId('log');
   const batch = writeBatch(db);
@@ -869,13 +950,16 @@ export async function updateCourierPickupStatus(
       actorId: actor.uid,
       actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
       actorRole: actor.role,
-      note: `Kurir melaporkan bukan areanya: ${note}`,
+      note: `Kurir melaporkan bukan areanya: ${note}`.slice(0, FIELD_LIMITS.notesMax),
       timestamp: serverTimestamp(),
     });
     batch.set(doc(db, 'notifications', makeSafeId('ntf')), {
       targetUserId: 'role:cs_admin',
-      title: `Butuh Alih Area · ${pickup.ticketCode}`,
-      message: `${actor.displayName} melaporkan ${pickup.customerName} bukan areanya (${note}). Segera tugaskan ulang.`,
+      title: `Butuh Alih Area · ${pickup.ticketCode}`.slice(0, 120),
+      message: `${actor.displayName} melaporkan ${pickup.customerName} bukan areanya (${note}). Segera tugaskan ulang.`.slice(
+        0,
+        320
+      ),
       type: 'area_mismatch' as NotificationType,
       pickupId: pickup.id,
       ticketCode: pickup.ticketCode,
@@ -884,31 +968,39 @@ export async function updateCourierPickupStatus(
       createdAt: serverTimestamp(),
     });
   } else if (payload.status === 'picked_up') {
-    const proofPhotoUrl = payload.proofPhotoUrl.trim().slice(0, FIELD_LIMITS.proofPhotoUrlMax);
+    const proofPhotoUrl = (payload.proofPhotoUrl || '').trim().slice(0, FIELD_LIMITS.proofPhotoUrlMax);
     const proofNote = (payload.proofNote || '').trim().slice(0, FIELD_LIMITS.proofNoteMax);
-    if (proofPhotoUrl.length < 5) throw new Error('Foto bukti barang wajib diunggah.');
 
     batch.update(pickupRef, {
       status: 'picked_up',
-      proofPhotoUrl,
+      ...(proofPhotoUrl ? { proofPhotoUrl } : {}),
       proofNote,
       pickedUpAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    const completedNote = proofPhotoUrl
+      ? proofNote
+        ? `Pickup selesai dengan foto bukti. Catatan: ${proofNote}`
+        : 'Pickup selesai dan foto bukti barang telah divalidasi.'
+      : proofNote
+        ? `Pickup selesai (tanpa foto bukti). Catatan: ${proofNote}`
+        : 'Pickup selesai oleh kurir yang ditugaskan.';
+
     batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
       action: 'completed' as PickupLogAction,
       actorId: actor.uid,
       actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
       actorRole: actor.role,
-      note: proofNote
-        ? `Pickup selesai dengan foto bukti. Catatan: ${proofNote}`
-        : 'Pickup selesai dan foto bukti barang telah divalidasi.',
+      note: completedNote.slice(0, FIELD_LIMITS.notesMax),
       timestamp: serverTimestamp(),
     });
     batch.set(doc(db, 'notifications', makeSafeId('ntf')), {
       targetUserId: 'role:cs_admin',
-      title: `Pickup Selesai · ${pickup.ticketCode}`,
-      message: `${actor.displayName} menyelesaikan pickup ${pickup.customerName} dengan bukti foto.`,
+      title: `Pickup Selesai · ${pickup.ticketCode}`.slice(0, 120),
+      message: (proofPhotoUrl
+        ? `${actor.displayName} menyelesaikan pickup ${pickup.customerName} dengan bukti foto.`
+        : `${actor.displayName} menyelesaikan pickup ${pickup.customerName}.`
+      ).slice(0, 320),
       type: 'completed' as NotificationType,
       pickupId: pickup.id,
       ticketCode: pickup.ticketCode,
@@ -917,31 +1009,36 @@ export async function updateCourierPickupStatus(
       createdAt: serverTimestamp(),
     });
   } else if (payload.status === 'failed') {
-    const proofPhotoUrl = payload.proofPhotoUrl.trim().slice(0, FIELD_LIMITS.proofPhotoUrlMax);
+    const proofPhotoUrl = (payload.proofPhotoUrl || '').trim().slice(0, FIELD_LIMITS.proofPhotoUrlMax);
     const failureReason = payload.failureReason.trim().slice(0, FIELD_LIMITS.failureReasonMax);
     const proofNote = (payload.proofNote || '').trim().slice(0, FIELD_LIMITS.proofNoteMax);
-    if (proofPhotoUrl.length < 5) throw new Error('Foto bukti kendala wajib diunggah.');
-    if (failureReason.length < 3) throw new Error('Alasan gagal pickup wajib dipilih.');
+    if (failureReason.length < 3) throw new Error('Alasan gagal pickup minimal 3 karakter.');
 
     batch.update(pickupRef, {
       status: 'failed',
-      proofPhotoUrl,
+      ...(proofPhotoUrl ? { proofPhotoUrl } : {}),
       failureReason,
       proofNote,
       updatedAt: serverTimestamp(),
     });
+    const failedNote = (
+      proofNote ? `Gagal pickup (${failureReason}). ${proofNote}` : `Gagal pickup (${failureReason}).`
+    )
+      .trim()
+      .slice(0, FIELD_LIMITS.notesMax);
+
     batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
       action: 'failed' as PickupLogAction,
       actorId: actor.uid,
       actorName: actor.displayName.slice(0, FIELD_LIMITS.displayNameMax),
       actorRole: actor.role,
-      note: `Gagal pickup (${failureReason}). ${proofNote}`,
+      note: failedNote,
       timestamp: serverTimestamp(),
     });
     batch.set(doc(db, 'notifications', makeSafeId('ntf')), {
       targetUserId: 'role:cs_admin',
-      title: `Gagal Pickup · ${pickup.ticketCode}`,
-      message: `${pickup.customerName}: ${failureReason} (${actor.displayName}).`,
+      title: `Gagal Pickup · ${pickup.ticketCode}`.slice(0, 120),
+      message: `${pickup.customerName}: ${failureReason} (${actor.displayName}).`.slice(0, 320),
       type: 'failed' as NotificationType,
       pickupId: pickup.id,
       ticketCode: pickup.ticketCode,

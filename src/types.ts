@@ -23,6 +23,7 @@ export type PickupLogAction =
   | 'assigned'
   | 'status_changed'
   | 'status_corrected'
+  | 'reopened'
   | 'area_mismatch'
   | 'reassigned'
   | 'completed'
@@ -165,6 +166,10 @@ export function isFieldAgentRole(role: UserRole): boolean {
 
 export function canExecutePickupTasks(role: UserRole): boolean {
   return role === 'kurir' || role === 'driver' || role === 'admin';
+}
+
+export function canReopenFailedPickups(role: UserRole): boolean {
+  return role === 'superadmin' || role === 'atasan' || role === 'admin';
 }
 
 export function usernameToDispatcherEmail(username: string): string {

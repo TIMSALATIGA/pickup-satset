@@ -36,6 +36,7 @@ import { ProofImage } from './ProofImage';
 interface PickupDetailModalProps {
   pickup: PickupRequest;
   currentUser?: UserProfile;
+  courierIdentityKeys?: string[];
   onClose: () => void;
   onReassign?: () => void;
   onEdit?: () => void;
@@ -48,6 +49,7 @@ type CourierActionKind = 'picked_up' | 'failed' | 'mismatch';
 export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
   pickup,
   currentUser,
+  courierIdentityKeys,
   onClose,
   onReassign,
   onEdit,
@@ -65,7 +67,8 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
     currentUser &&
       pickup.assignedCourierId &&
       (pickup.assignedCourierId === currentUser.uid ||
-        (currentUser.inviteId && pickup.assignedCourierId === currentUser.inviteId))
+        (currentUser.inviteId && pickup.assignedCourierId === currentUser.inviteId) ||
+        (courierIdentityKeys && courierIdentityKeys.includes(pickup.assignedCourierId)))
   );
 
   const canPerformCourierActions = Boolean(
@@ -167,26 +170,33 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
         });
         onSuccess?.(`Laporan bukan area untuk ${pickup.ticketCode} dikirim ke Dispatcher.`);
       } else {
-        if (!proofFile) {
-          throw new Error('Wajib ambil atau unggah foto bukti terlebih dahulu.');
+        if (courierAction === 'failed' && failureReason.trim().length < 3) {
+          throw new Error('Alasan gagal pickup wajib diisi minimal 3 karakter.');
         }
-        const uploadedUrl = await uploadProofPhoto(
-          proofFile,
-          pickup.ticketCode,
-          pickup.id,
-          currentUser.uid
-        );
+        let uploadedUrl: string | undefined;
+        if (proofFile) {
+          uploadedUrl = await uploadProofPhoto(
+            proofFile,
+            pickup.ticketCode,
+            pickup.id,
+            currentUser.uid
+          );
+        }
         if (courierAction === 'picked_up') {
           await updateCourierPickupStatus(currentUser, pickup, {
             status: 'picked_up',
-            proofPhotoUrl: uploadedUrl,
+            ...(uploadedUrl ? { proofPhotoUrl: uploadedUrl } : {}),
             proofNote,
           });
-          onSuccess?.(`Pickup ${pickup.ticketCode} selesai dengan foto bukti.`);
+          onSuccess?.(
+            uploadedUrl
+              ? `Pickup ${pickup.ticketCode} selesai dengan foto bukti.`
+              : `Pickup ${pickup.ticketCode} berhasil diselesaikan.`
+          );
         } else {
           await updateCourierPickupStatus(currentUser, pickup, {
             status: 'failed',
-            proofPhotoUrl: uploadedUrl,
+            ...(uploadedUrl ? { proofPhotoUrl: uploadedUrl } : {}),
             failureReason,
             proofNote,
           });
@@ -428,8 +438,8 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                       {courierAction === 'picked_up'
-                        ? 'Foto Bukti Barang Paket (Wajib)'
-                        : 'Foto Bukti Lokasi / Kendala (Wajib)'}
+                        ? 'Foto Bukti Barang Paket (Opsional)'
+                        : 'Foto Bukti Lokasi / Kendala (Opsional)'}
                     </label>
                     <label className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white p-4 cursor-pointer hover:bg-slate-50 transition-colors min-h-[120px]">
                       {proofPreview ? (
@@ -488,7 +498,10 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={submittingCourier}
+                  disabled={
+                    submittingCourier ||
+                    (courierAction === 'failed' && failureReason.trim().length < 3)
+                  }
                   className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F3D4C] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#0A2C37] disabled:opacity-60"
                 >
                   <CheckCircle2 className="w-4 h-4" />
@@ -625,6 +638,12 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
                       {log.action === 'status_corrected' && log.fromStatus && log.toStatus && (
                         <div className="mt-1 inline-block rounded bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
                           Koreksi: {STATUS_META[log.fromStatus]?.label || log.fromStatus} {'->'}{' '}
+                          {STATUS_META[log.toStatus]?.label || log.toStatus}
+                        </div>
+                      )}
+                      {log.action === 'reopened' && log.fromStatus && log.toStatus && (
+                        <div className="mt-1 inline-block rounded bg-sky-50 border border-sky-200 px-2 py-0.5 text-[11px] font-semibold text-sky-900">
+                          Re-open: {STATUS_META[log.fromStatus]?.label || log.fromStatus} {'->'}{' '}
                           {STATUS_META[log.toStatus]?.label || log.toStatus}
                         </div>
                       )}
