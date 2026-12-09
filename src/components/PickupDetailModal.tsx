@@ -272,8 +272,12 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
               <span className="font-mono font-semibold text-slate-900 tabular-nums">
                 {pickup.ticketCode}
               </span>
-              <span aria-hidden="true">·</span>
-              <span>Kec. {pickup.district}</span>
+              {pickup.district && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>Kec. {pickup.district}</span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
               <span className={`font-semibold ${statusMeta.textClass}`}>{statusMeta.label}</span>
             </div>

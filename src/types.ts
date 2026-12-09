@@ -62,7 +62,7 @@ export interface PickupRequest {
   customerName: string;
   customerPhone: string;
   address: string;
-  district: SalatigaDistrict;
+  district?: SalatigaDistrict;
   lat: number;
   lng: number;
   packageCount: number;
@@ -189,11 +189,16 @@ export function formatAccountIdentifier(email: string): string {
   return email;
 }
 
+export const SALATIGA_CENTER_COORDS = {
+  lat: -7.3264,
+  lng: 110.4996,
+} as const;
+
 export const SALATIGA_HUB = {
   name: 'Kantor Cabang Salatiga',
   address: 'Sidorejo Lor, Kec. Sidorejo, Kota Salatiga',
-  lat: -7.3264,
-  lng: 110.4996,
+  lat: SALATIGA_CENTER_COORDS.lat,
+  lng: SALATIGA_CENTER_COORDS.lng,
 } as const;
 
 export const SALATIGA_DISTRICTS: Record<

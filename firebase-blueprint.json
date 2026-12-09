@@ -262,7 +262,6 @@
         "customerName",
         "customerPhone",
         "address",
-        "district",
         "lat",
         "lng",
         "packageCount",

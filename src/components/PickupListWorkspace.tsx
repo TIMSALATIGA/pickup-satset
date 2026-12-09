@@ -18,9 +18,7 @@ import {
 import {
   PickupRequest,
   ROLE_LABELS,
-  SALATIGA_DISTRICTS,
   STATUS_META,
-  SalatigaDistrict,
   StaffAccount,
   UserProfile,
   canExecutePickupTasks,
@@ -53,8 +51,7 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
   const [leftSearchInput, setLeftSearchInput] = useState('');
   const [leftSearchApplied, setLeftSearchApplied] = useState('');
   const [leftFilterOpen, setLeftFilterOpen] = useState(false);
-  const [leftScope, setLeftScope] = useState<'queue' | 'all'>('all');
-  const [leftDistrict, setLeftDistrict] = useState<'all' | SalatigaDistrict>('all');
+  const [leftScope, setLeftScope] = useState<'queue' | 'all'>('queue');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   // Right Panel: Courier Active Tasks states
@@ -96,17 +93,16 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
       if (leftScope === 'queue') {
         if (p.status !== 'pending' && p.status !== 'reassigned_needed') return false;
       }
-      if (leftDistrict !== 'all' && p.district !== leftDistrict) return false;
       if (!q) return true;
       return (
         p.customerName.toLowerCase().includes(q) ||
         p.address.toLowerCase().includes(q) ||
         p.ticketCode.toLowerCase().includes(q) ||
-        p.district.toLowerCase().includes(q) ||
+        (p.district || '').toLowerCase().includes(q) ||
         (p.inputOperatorName || '').toLowerCase().includes(q)
       );
     });
-  }, [dateFilteredPickups, leftScope, leftDistrict, leftSearchApplied, leftSearchInput]);
+  }, [dateFilteredPickups, leftScope, leftSearchApplied, leftSearchInput]);
 
   const courierTasks = useMemo(() => {
     if (!selectedCourier) return [];
@@ -132,7 +128,7 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
         p.customerName.toLowerCase().includes(q) ||
         p.address.toLowerCase().includes(q) ||
         p.ticketCode.toLowerCase().includes(q) ||
-        p.district.toLowerCase().includes(q)
+        (p.district || '').toLowerCase().includes(q)
       );
     });
   }, [
@@ -394,7 +390,7 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
                   title="Filter antrean pickup"
                   onClick={() => setLeftFilterOpen((v) => !v)}
                   className={`p-1.5 rounded-lg border transition-colors ${
-                    leftFilterOpen || leftScope !== 'all' || leftDistrict !== 'all'
+                    leftFilterOpen || leftScope !== 'queue'
                       ? 'border-[#0F3D4C] bg-[#E2EDF1] text-[#0F3D4C]'
                       : 'border-transparent text-[#0F3D4C] hover:bg-slate-100'
                   }`}
@@ -440,19 +436,6 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
                     Belum Di-assign
                   </button>
                 </div>
-
-                <select
-                  value={leftDistrict}
-                  onChange={(e) => setLeftDistrict(e.target.value as 'all' | SalatigaDistrict)}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] text-slate-700"
-                >
-                  <option value="all">Semua Kecamatan</option>
-                  {(Object.keys(SALATIGA_DISTRICTS) as SalatigaDistrict[]).map((d) => (
-                    <option key={d} value={d}>
-                      Kec. {d}
-                    </option>
-                  ))}
-                </select>
               </div>
             )}
 
@@ -541,7 +524,8 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
                           {p.customerName}
                         </div>
                         <div className="text-xs text-slate-600 line-clamp-2 mt-0.5">
-                          {p.address} (Kec. {p.district})
+                          {p.address}
+                          {p.district ? ` (Kec. ${p.district})` : ''}
                         </div>
                         <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap gap-x-2">
                           <span>
@@ -740,7 +724,8 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
                         {p.customerName}
                       </div>
                       <div className="text-xs text-slate-600 line-clamp-2 mt-0.5">
-                        {p.address} (Kec. {p.district})
+                        {p.address}
+                        {p.district ? ` (Kec. ${p.district})` : ''}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-1 tabular-nums flex flex-wrap gap-x-2">
                         <span>

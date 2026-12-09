@@ -176,7 +176,7 @@ service cloud.firestore {
 
     function isValidPickup(data) {
       return data.keys().hasAll([
-          'ticketCode', 'customerName', 'customerPhone', 'address', 'district',
+          'ticketCode', 'customerName', 'customerPhone', 'address',
           'lat', 'lng', 'packageCount', 'estimatedWeightKg', 'status',
           'assignedCourierId', 'assignedCourierName', 'createdById', 'createdByName',
           'reassignmentCount', 'dateKey', 'createdAt', 'updatedAt'
@@ -193,7 +193,7 @@ service cloud.firestore {
         && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
         && data.customerPhone is string && data.customerPhone.size() >= 8 && data.customerPhone.size() <= 24 && data.customerPhone.matches('^[0-9+\\-\\s]{8,24}$')
         && data.address is string && data.address.size() >= 5 && data.address.size() <= 300
-        && data.district is string && isValidDistrict(data.district)
+        && (!data.keys().hasAny(['district']) || (data.district is string && isValidDistrict(data.district)))
         && data.lat is number && data.lat >= -90 && data.lat <= 90
         && data.lng is number && data.lng >= -180 && data.lng <= 180
         && data.packageCount is number && data.packageCount >= 1 && data.packageCount <= 9999

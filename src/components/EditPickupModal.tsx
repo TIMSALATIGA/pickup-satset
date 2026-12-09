@@ -4,8 +4,6 @@ import { updatePickupDetails } from '../services/firestoreService';
 import {
   FIELD_LIMITS,
   PickupRequest,
-  SALATIGA_DISTRICTS,
-  SalatigaDistrict,
   UserProfile,
   formatInputOperatorLabel,
 } from '../types';
@@ -27,7 +25,6 @@ export const EditPickupModal: React.FC<EditPickupModalProps> = ({
   const [customerName, setCustomerName] = useState(pickup.customerName);
   const [customerPhone, setCustomerPhone] = useState(pickup.customerPhone);
   const [address, setAddress] = useState(pickup.address);
-  const [district, setDistrict] = useState<SalatigaDistrict>(pickup.district);
   const [coords, setCoords] = useState({ lat: pickup.lat, lng: pickup.lng });
   const [packageCount, setPackageCount] = useState(pickup.packageCount);
   const [estimatedWeightKg, setEstimatedWeightKg] = useState(pickup.estimatedWeightKg);
@@ -36,14 +33,6 @@ export const EditPickupModal: React.FC<EditPickupModalProps> = ({
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-
-  const handleDistrictChange = (nextDistrict: SalatigaDistrict) => {
-    setDistrict(nextDistrict);
-    setCoords({
-      lat: SALATIGA_DISTRICTS[nextDistrict].lat,
-      lng: SALATIGA_DISTRICTS[nextDistrict].lng,
-    });
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -54,7 +43,6 @@ export const EditPickupModal: React.FC<EditPickupModalProps> = ({
         customerName,
         customerPhone,
         address,
-        district,
         lat: coords.lat,
         lng: coords.lng,
         packageCount,
@@ -145,21 +133,7 @@ export const EditPickupModal: React.FC<EditPickupModalProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Kecamatan</label>
-              <select
-                value={district}
-                onChange={(e) => handleDistrictChange(e.target.value as SalatigaDistrict)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
-              >
-                {(Object.keys(SALATIGA_DISTRICTS) as SalatigaDistrict[]).map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Jml Koli</label>
               <input

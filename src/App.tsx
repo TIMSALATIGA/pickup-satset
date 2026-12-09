@@ -20,11 +20,15 @@ import {
   EyeOff,
   ListChecks,
   LogOut,
+  Menu,
   PackageCheck,
+  PanelLeftClose,
+  PanelLeftOpen,
   RotateCcw,
   Shield,
   Smartphone,
   Users,
+  X,
 } from 'lucide-react';
 import { AdminMonitorWorkspace } from './components/AdminMonitorWorkspace';
 import { AtasanDashboard } from './components/AtasanDashboard';
@@ -72,6 +76,8 @@ const WORKSPACE_NAV: { id: WorkspaceView; label: string; icon: typeof ClipboardL
   { id: 'superadmin', label: 'Control Tower Lead', icon: Users },
 ];
 
+const SIDEBAR_MINIMIZED_KEY = 'jne_salatiga_sidebar_minimized';
+
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [authStatus, setAuthStatus] = useState<
@@ -88,6 +94,14 @@ export default function App() {
   const [signingInPassword, setSigningInPassword] = useState(false);
 
   const [activeView, setActiveView] = useState<WorkspaceView>('cs');
+  const [sidebarMinimized, setSidebarMinimized] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(SIDEBAR_MINIMIZED_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
   const [pickups, setPickups] = useState<PickupRequest[]>([]);
@@ -341,7 +355,11 @@ export default function App() {
         (v) => v.id === 'admin' || v.id === 'cs' || v.id === 'pickup_list' || v.id === 'kurir'
       );
     }
-    if (role === 'atasan') return WORKSPACE_NAV.filter((v) => v.id === 'atasan' || v.id === 'cs');
+    if (role === 'atasan') {
+      return WORKSPACE_NAV.filter(
+        (v) => v.id === 'atasan' || v.id === 'cs' || v.id === 'pickup_list'
+      );
+    }
     if (role === 'cs') {
       return WORKSPACE_NAV.filter((v) => v.id === 'cs' || v.id === 'pickup_list');
     }
@@ -405,7 +423,20 @@ export default function App() {
     }
   };
 
+  const toggleSidebarMinimized = () => {
+    setSidebarMinimized((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_MINIMIZED_KEY, String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
   const handleLogout = async () => {
+    setMobileDrawerOpen(false);
     await signOut(auth);
   };
 
@@ -464,8 +495,7 @@ export default function App() {
               Pickup Command Center
             </div>
             <p className="mt-1 text-[11px] text-slate-200 leading-relaxed">
-              Portal operasional internal tim JNE Express Cabang Salatiga untuk monitoring pickup
-              request, pelacakan GPS armada, dan validasi bukti penjemputan.
+              Setiap paket yang kita antar adalah kebahagiaan yang kita sambungkan. Connecting Happiness.
             </p>
           </div>
 
@@ -644,20 +674,60 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#F4F7F9] text-slate-900 flex flex-col">
       <div className="flex-1 flex">
-        {/* Desktop Sidebar (Architectural Glacier & Brushed Steel-Mist for crisp transparent logo visibility) */}
-        <aside className="hidden lg:flex lg:w-72 lg:flex-col bg-gradient-to-b from-[#E5ECF1] to-[#D4E0E8] text-slate-900 border-r border-[#C3D1DB] shrink-0 print:hidden">
-          <div className="px-5 pt-6 pb-4 border-b border-[#C3D1DB]/80 text-center">
-            <img
-              src="/assets/aistudio/jne-salatiga-transparent_af4b1533.png"
-              alt="JNE Express Salatiga"
-              className="w-full h-auto max-h-28 object-contain mx-auto"
-            />
-            <div className="mt-2.5 pt-2 border-t border-[#C3D1DB]/70 text-[11px] font-bold text-[#0F3D4C] tracking-wider">
-              Pickup Command Center
-            </div>
+        {/* Desktop Sticky & Minimizable Sidebar */}
+        <aside
+          className={`hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-screen bg-gradient-to-b from-[#E5ECF1] to-[#D4E0E8] text-slate-900 border-r border-[#C3D1DB] shrink-0 transition-all duration-200 print:hidden ${
+            sidebarMinimized ? 'lg:w-20' : 'lg:w-72'
+          }`}
+        >
+          <div
+            className={`border-b border-[#C3D1DB]/80 shrink-0 ${
+              sidebarMinimized ? 'px-2.5 py-4 flex flex-col items-center gap-2.5' : 'px-5 pt-5 pb-4'
+            }`}
+          >
+            {sidebarMinimized ? (
+              <>
+                <img
+                  src="/assets/aistudio/jne-salatiga-transparent_af4b1533.png"
+                  alt="JNE Express Salatiga"
+                  className="h-9 w-auto object-contain mx-auto"
+                />
+                <button
+                  type="button"
+                  onClick={toggleSidebarMinimized}
+                  title="Perluas panel samping"
+                  aria-label="Perluas panel samping"
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-[#B8C7D2] bg-white/80 text-[#0F3D4C] hover:bg-white transition-colors"
+                >
+                  <PanelLeftOpen className="w-4 h-4" />
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="flex items-start justify-between gap-2">
+                  <img
+                    src="/assets/aistudio/jne-salatiga-transparent_af4b1533.png"
+                    alt="JNE Express Salatiga"
+                    className="h-24 w-auto object-contain mx-auto"
+                  />
+                  <button
+                    type="button"
+                    onClick={toggleSidebarMinimized}
+                    title="Perkecil panel samping"
+                    aria-label="Perkecil panel samping"
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-[#B8C7D2] bg-white/80 text-[#0F3D4C] hover:bg-white transition-colors shrink-0"
+                  >
+                    <PanelLeftClose className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="mt-2.5 pt-2 border-t border-[#C3D1DB]/70 text-[11px] font-bold text-[#0F3D4C] tracking-wider text-center">
+                  Pickup Command Center
+                </div>
+              </>
+            )}
           </div>
 
-          <nav className="flex-1 px-3.5 py-4 space-y-1.5">
+          <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1.5">
             {allowedNavItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeView === item.id;
@@ -666,42 +736,155 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveView(item.id)}
-                  className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors whitespace-nowrap ${
+                  title={sidebarMinimized ? item.label : undefined}
+                  aria-label={item.label}
+                  className={`w-full flex items-center rounded-xl text-sm transition-colors whitespace-nowrap ${
+                    sidebarMinimized ? 'justify-center px-2 py-2.5' : 'gap-3 px-3.5 py-2.5'
+                  } ${
                     isActive
                       ? 'bg-[#0F3D4C] text-white font-semibold shadow-xs'
                       : 'text-[#1E3440] font-medium hover:bg-white/65 hover:text-[#0F3D4C]'
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
+                  {!sidebarMinimized && <span className="truncate">{item.label}</span>}
                 </button>
               );
             })}
           </nav>
 
-          <div className="p-4 border-t border-[#C3D1DB]/80 space-y-3">
-            <div className="text-xs">
-              <div className="font-bold text-[#0F2936] truncate">{profile.displayName}</div>
-              <div className="text-[11px] font-medium text-[#42606E] truncate">
-                {ROLE_LABELS[profile.role]}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#B8C7D2] bg-white/75 px-3 py-2 text-xs font-semibold text-[#0F2936] hover:bg-white transition-colors"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              Keluar
-            </button>
+          <div
+            className={`border-t border-[#C3D1DB]/80 shrink-0 ${
+              sidebarMinimized ? 'p-3 flex flex-col items-center gap-2.5' : 'p-4 space-y-3'
+            }`}
+          >
+            {sidebarMinimized ? (
+              <>
+                <div
+                  title={`${profile.displayName} (${ROLE_LABELS[profile.role]})`}
+                  className="w-9 h-9 rounded-full bg-[#0F3D4C] text-white text-xs font-bold flex items-center justify-center"
+                >
+                  {profile.displayName.slice(0, 2).toUpperCase()}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  title="Keluar"
+                  aria-label="Keluar"
+                  className="w-10 h-9 inline-flex items-center justify-center rounded-lg border border-[#B8C7D2] bg-white/75 text-[#0F2936] hover:bg-white transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="text-xs">
+                  <div className="font-bold text-[#0F2936] truncate">{profile.displayName}</div>
+                  <div className="text-[11px] font-medium text-[#42606E] truncate">
+                    {ROLE_LABELS[profile.role]}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#B8C7D2] bg-white/75 px-3 py-2 text-xs font-semibold text-[#0F2936] hover:bg-white transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Keluar
+                </button>
+              </>
+            )}
           </div>
         </aside>
+
+        {/* Mobile Slide-Over Navigation Drawer */}
+        {mobileDrawerOpen && (
+          <div className="lg:hidden fixed inset-0 z-50 flex print:hidden">
+            <div
+              onClick={() => setMobileDrawerOpen(false)}
+              className="fixed inset-0 bg-slate-950/50 transition-opacity"
+              aria-hidden="true"
+            />
+            <aside className="relative z-10 w-72 max-w-[85vw] h-full flex flex-col bg-gradient-to-b from-[#E5ECF1] to-[#D4E0E8] text-slate-900 border-r border-[#C3D1DB] shadow-2xl">
+              <div className="px-5 pt-5 pb-4 border-b border-[#C3D1DB]/80 shrink-0">
+                <div className="flex items-start justify-between gap-2">
+                  <img
+                    src="/assets/aistudio/jne-salatiga-transparent_af4b1533.png"
+                    alt="JNE Express Salatiga"
+                    className="h-20 w-auto object-contain"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setMobileDrawerOpen(false)}
+                    aria-label="Tutup menu navigasi"
+                    className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-[#B8C7D2] bg-white/80 text-[#0F3D4C] hover:bg-white"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="mt-2 pt-2 border-t border-[#C3D1DB]/70 text-[11px] font-bold text-[#0F3D4C] tracking-wider">
+                  Pickup Command Center
+                </div>
+              </div>
+
+              <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1.5">
+                {allowedNavItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeView === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveView(item.id);
+                        setMobileDrawerOpen(false);
+                      }}
+                      className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors whitespace-nowrap ${
+                        isActive
+                          ? 'bg-[#0F3D4C] text-white font-semibold shadow-xs'
+                          : 'text-[#1E3440] font-medium hover:bg-white/65 hover:text-[#0F3D4C]'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <div className="p-4 border-t border-[#C3D1DB]/80 space-y-3 shrink-0">
+                <div className="text-xs">
+                  <div className="font-bold text-[#0F2936] truncate">{profile.displayName}</div>
+                  <div className="text-[11px] font-medium text-[#42606E] truncate">
+                    {ROLE_LABELS[profile.role]}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#B8C7D2] bg-white/75 px-3 py-2 text-xs font-semibold text-[#0F2936] hover:bg-white transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Keluar
+                </button>
+              </div>
+            </aside>
+          </div>
+        )}
 
         {/* Main Workspace */}
         <div className="flex-1 min-w-0 flex flex-col">
           {/* Compact Top Header */}
           <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 lg:px-8 h-14 flex items-center justify-between gap-4 print:hidden">
             <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(true)}
+                aria-label="Buka menu navigasi"
+                className="lg:hidden inline-flex items-center justify-center min-h-[40px] min-w-[40px] rounded-lg border border-slate-200 bg-white text-[#0F3D4C] hover:bg-slate-50 shrink-0"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
               <img
                 src="/assets/aistudio/jne-salatiga-transparent_af4b1533.png"
                 alt="JNE Express Salatiga"
@@ -740,26 +923,6 @@ export default function App() {
             </div>
           </header>
 
-          {/* Mobile Role Switcher */}
-          {allowedNavItems.length > 1 && (
-            <div className="lg:hidden bg-white border-b border-slate-200 px-4 py-2 flex items-center gap-2 overflow-x-auto print:hidden">
-              {allowedNavItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveView(item.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 ${
-                    activeView === item.id
-                      ? 'bg-[#0F3D4C] text-white'
-                      : 'bg-slate-100 text-slate-700'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          )}
-
           {toastMessage && (
             <div className="mx-4 lg:mx-8 mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900 print:hidden">
               {toastMessage}
@@ -772,7 +935,6 @@ export default function App() {
                 currentUser={profile}
                 pickups={pickups}
                 couriers={staffAccounts}
-                courierLocations={courierLocations}
                 activeTaskCountByCourier={activeTaskCountByCourier}
                 onSelectPickup={setSelectedPickup}
                 onRequestReassign={setReassignTarget}
@@ -782,6 +944,7 @@ export default function App() {
 
             {activeView === 'pickup_list' &&
               (profile.role === 'superadmin' ||
+                profile.role === 'atasan' ||
                 profile.role === 'admin' ||
                 profile.role === 'cs') && (
                 <PickupListWorkspace

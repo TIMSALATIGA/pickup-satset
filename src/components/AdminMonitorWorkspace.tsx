@@ -14,9 +14,7 @@ import {
   CourierLocation,
   PickupRequest,
   ROLE_LABELS,
-  SALATIGA_DISTRICTS,
   STATUS_META,
-  SalatigaDistrict,
   StaffAccount,
   canExecutePickupTasks,
   formatInputOperatorLabel,
@@ -45,7 +43,6 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
   const [viewMode, setViewMode] = useState<'performance' | 'history' | 'proofs'>('performance');
   const [dateFilter, setDateFilter] = useState<string>(getTodayDateKey());
   const [showAllDates, setShowAllDates] = useState(true);
-  const [districtFilter, setDistrictFilter] = useState<'all' | SalatigaDistrict>('all');
   const [courierFilter, setCourierFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
 
@@ -53,7 +50,6 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
     const q = search.trim().toLowerCase();
     return pickups.filter((p) => {
       if (!showAllDates && dateFilter && p.dateKey !== dateFilter) return false;
-      if (districtFilter !== 'all' && p.district !== districtFilter) return false;
       if (courierFilter !== 'all' && p.assignedCourierId !== courierFilter) return false;
       if (!q) return true;
       return (
@@ -64,7 +60,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
         (p.inputOperatorName || '').toLowerCase().includes(q)
       );
     });
-  }, [pickups, showAllDates, dateFilter, districtFilter, courierFilter, search]);
+  }, [pickups, showAllDates, dateFilter, courierFilter, search]);
 
   const courierMetrics = useMemo(() => {
     const activeCourierList = couriers.filter((c) => canExecutePickupTasks(c.role));
@@ -148,7 +144,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
       p.ticketCode,
       p.customerName,
       p.customerPhone,
-      p.district,
+      p.district || '',
       p.address,
       formatInputOperatorLabel(p.inputOperatorName),
       String(p.packageCount),
@@ -222,18 +218,6 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
               className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-mono tabular-nums"
             />
           )}
-          <select
-            value={districtFilter}
-            onChange={(e) => setDistrictFilter(e.target.value as 'all' | SalatigaDistrict)}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
-          >
-            <option value="all">Semua Kecamatan</option>
-            {(Object.keys(SALATIGA_DISTRICTS) as SalatigaDistrict[]).map((d) => (
-              <option key={d} value={d}>
-                Kec. {d}
-              </option>
-            ))}
-          </select>
           <select
             value={courierFilter}
             onChange={(e) => setCourierFilter(e.target.value)}
@@ -410,7 +394,9 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
                             {p.address}
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-slate-700">Kec. {p.district}</td>
+                        <td className="py-3 px-4 text-slate-700">
+                          {p.district ? `Kec. ${p.district}` : '-'}
+                        </td>
                         <td className="py-3 px-4 text-slate-700">
                           {formatInputOperatorLabel(p.inputOperatorName)}
                         </td>
@@ -506,7 +492,8 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
                   </div>
                   <div className="text-sm font-bold text-slate-900 truncate">{p.customerName}</div>
                   <div className="text-xs text-slate-500">
-                    Kurir: {p.assignedCourierName} · Kec. {p.district}
+                    Kurir: {p.assignedCourierName}
+                    {p.district ? ` · Kec. ${p.district}` : ''}
                   </div>
                   {p.failureReason && (
                     <div className="text-xs text-[#C83232] font-medium truncate">

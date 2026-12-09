@@ -316,7 +316,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
           p.ticketCode,
           p.customerName,
           p.customerPhone,
-          p.district,
+          p.district || '',
           p.address,
           formatInputOperatorLabel(p.inputOperatorName),
           p.assignedCourierName,

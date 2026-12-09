@@ -73,7 +73,8 @@ export const ReassignModal: React.FC<ReassignModalProps> = ({
                 Penugasan Ulang Kurir
               </h3>
               <p className="text-xs text-slate-500 font-mono tabular-nums">
-                {pickup.ticketCode} · Kec. {pickup.district}
+                {pickup.ticketCode}
+                {pickup.district ? ` · Kec. ${pickup.district}` : ''}
               </p>
             </div>
           </div>

@@ -27,7 +27,7 @@ import {
   PickupLogAction,
   PickupRequest,
   PickupStatus,
-  SALATIGA_DISTRICTS,
+  SALATIGA_CENTER_COORDS,
   STATUS_META,
   SalatigaDistrict,
   StaffAccount,
@@ -103,9 +103,9 @@ export function mapPickup(id: string, data: Record<string, unknown>): PickupRequ
     customerName: String(data.customerName || ''),
     customerPhone: String(data.customerPhone || ''),
     address: String(data.address || ''),
-    district: (data.district as SalatigaDistrict) || 'Sidorejo',
-    lat: Number(data.lat ?? SALATIGA_DISTRICTS.Sidorejo.lat),
-    lng: Number(data.lng ?? SALATIGA_DISTRICTS.Sidorejo.lng),
+    district: data.district ? (data.district as SalatigaDistrict) : undefined,
+    lat: Number(data.lat ?? SALATIGA_CENTER_COORDS.lat),
+    lng: Number(data.lng ?? SALATIGA_CENTER_COORDS.lng),
     packageCount: Number(data.packageCount ?? 1),
     estimatedWeightKg: Number(data.estimatedWeightKg ?? 1),
     notes: data.notes ? String(data.notes) : undefined,
@@ -152,8 +152,8 @@ export function mapCourierLocation(id: string, data: Record<string, unknown>): C
   return {
     courierId: String(data.courierId || id),
     courierName: String(data.courierName || ''),
-    lat: Number(data.lat ?? SALATIGA_DISTRICTS.Sidorejo.lat),
-    lng: Number(data.lng ?? SALATIGA_DISTRICTS.Sidorejo.lng),
+    lat: Number(data.lat ?? SALATIGA_CENTER_COORDS.lat),
+    lng: Number(data.lng ?? SALATIGA_CENTER_COORDS.lng),
     accuracy: typeof data.accuracy === 'number' ? data.accuracy : undefined,
     isSharing: Boolean(data.isSharing),
     activePickupId: data.activePickupId ? String(data.activePickupId) : undefined,
@@ -415,7 +415,7 @@ export async function createPickupRequest(
     customerName: string;
     customerPhone: string;
     address: string;
-    district: SalatigaDistrict;
+    district?: SalatigaDistrict;
     lat: number;
     lng: number;
     packageCount: number;
@@ -477,7 +477,7 @@ export async function createPickupRequest(
     customerName,
     customerPhone,
     address,
-    district: input.district,
+    ...(input.district ? { district: input.district } : {}),
     lat: Number(input.lat),
     lng: Number(input.lng),
     packageCount: Math.max(1, Math.min(9999, Math.round(input.packageCount || 1))),
@@ -498,6 +498,9 @@ export async function createPickupRequest(
     updatedAt: serverTimestamp(),
   });
 
+  const areaSuffix = input.district ? ` (Area ${input.district})` : '';
+  const districtParen = input.district ? ` (${input.district})` : '';
+
   batch.set(doc(db, 'pickups', pickupId, 'logs', logId), {
     action: 'created' as PickupLogAction,
     actorId: actor.uid,
@@ -505,8 +508,8 @@ export async function createPickupRequest(
     actorRole: actor.role,
     ...(hasCourier ? { toCourierName: courierName } : {}),
     note: (hasCourier
-      ? `Tiket pickup dibuat oleh petugas ${resolvedOperatorName} dan ditugaskan ke ${courierName} (Area ${input.district}).`
-      : `Tiket pickup dibuat oleh petugas ${resolvedOperatorName} dan masuk ke Pickup List (Area ${input.district}, menunggu penugasan kurir).`
+      ? `Tiket pickup dibuat oleh petugas ${resolvedOperatorName} dan ditugaskan ke ${courierName}${areaSuffix}.`
+      : `Tiket pickup dibuat oleh petugas ${resolvedOperatorName} dan masuk ke Pickup List${input.district ? ` (Area ${input.district}, menunggu penugasan kurir)` : ' (menunggu penugasan kurir)'}.`
     ).slice(0, FIELD_LIMITS.notesMax),
     timestamp: serverTimestamp(),
   });
@@ -514,9 +517,10 @@ export async function createPickupRequest(
   batch.set(doc(db, 'notifications', notifId), {
     targetUserId: hasCourier ? courierId : 'role:cs_admin',
     title: hasCourier ? `Pickup Baru · ${ticketCode}` : `Pickup List Baru · ${ticketCode}`,
-    message: hasCourier
-      ? `${customerName} (${input.district}) — ${input.packageCount} koli. Segera proses penjemputan.`
-      : `${customerName} (${input.district}) — ${input.packageCount} koli masuk ke Pickup List menunggu assign kurir.`,
+    message: (hasCourier
+      ? `${customerName}${districtParen} — ${input.packageCount} koli. Segera proses penjemputan.`
+      : `${customerName}${districtParen} — ${input.packageCount} koli masuk ke Pickup List menunggu assign kurir.`
+    ).slice(0, 320),
     type: 'new_pickup' as NotificationType,
     pickupId,
     ticketCode,
@@ -540,7 +544,6 @@ export async function updatePickupDetails(
     customerName: string;
     customerPhone: string;
     address: string;
-    district: SalatigaDistrict;
     lat: number;
     lng: number;
     packageCount: number;
@@ -564,7 +567,6 @@ export async function updatePickupDetails(
     customerName,
     customerPhone,
     address,
-    district: updates.district,
     lat: Number(updates.lat),
     lng: Number(updates.lng),
     packageCount: Math.max(1, Math.min(9999, Math.round(updates.packageCount || 1))),
@@ -579,9 +581,6 @@ export async function updatePickupDetails(
   }
   if (customerPhone !== pickup.customerPhone) {
     changes.push(`HP: ${pickup.customerPhone} -> ${customerPhone}`);
-  }
-  if (updates.district !== pickup.district) {
-    changes.push(`Kec: ${pickup.district} -> ${updates.district}`);
   }
   if (updates.packageCount !== pickup.packageCount) {
     changes.push(`Koli: ${pickup.packageCount} -> ${updates.packageCount}`);
@@ -805,8 +804,8 @@ export async function reassignPickupCourier(
       : `Penugasan Ulang · ${pickup.ticketCode}`
     ).slice(0, 120),
     message: (isFirstAssignment
-      ? `Tugas pickup baru untuk Anda: ${pickup.customerName} (${pickup.district}).`
-      : `Tugas dialihkan kepada Anda: ${pickup.customerName} (${pickup.district}).`
+      ? `Tugas pickup baru untuk Anda: ${pickup.customerName}${pickup.district ? ` (${pickup.district})` : ''}.`
+      : `Tugas dialihkan kepada Anda: ${pickup.customerName}${pickup.district ? ` (${pickup.district})` : ''}.`
     ).slice(0, 320),
     type: (isFirstAssignment ? 'new_pickup' : 'reassigned') as NotificationType,
     pickupId: pickup.id,
@@ -889,7 +888,7 @@ export async function assignPickupsBatch(
       title: isFirstAssignment
         ? `Pickup Baru · ${pickup.ticketCode}`
         : `Penugasan Ulang · ${pickup.ticketCode}`,
-      message: `${pickup.customerName} (${pickup.district}) — ${pickup.packageCount} koli.`,
+      message: `${pickup.customerName}${pickup.district ? ` (${pickup.district})` : ''} — ${pickup.packageCount} koli.`.slice(0, 320),
       type: (isFirstAssignment ? 'new_pickup' : 'reassigned') as NotificationType,
       pickupId: pickup.id,
       ticketCode: pickup.ticketCode,

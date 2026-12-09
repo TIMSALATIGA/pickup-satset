@@ -680,4 +680,87 @@ test('18. Re-open failed task without atomic reopened log -> DENIED', async () =
   );
 });
 
+test('19. Create pickup without district field (with required lat/lng) -> ALLOWED', async () => {
+  const csDb = authedDb('cs_1', 'cs.pagi@dispatcher.jnesalatiga.local', true);
+  await assertSucceeds(
+    csDb.collection('pickups').doc('p_no_district').set({
+      ticketCode: 'SLG-20261209-201',
+      customerName: 'Toko Baru Tanpa Kec',
+      customerPhone: '081234567891',
+      address: 'Jl. Pemuda No. 10, Salatiga',
+      lat: -7.3264,
+      lng: 110.4996,
+      packageCount: 2,
+      estimatedWeightKg: 3,
+      status: 'pending',
+      assignedCourierId: '',
+      assignedCourierName: 'Belum Ditugaskan',
+      createdById: 'cs_1',
+      createdByName: 'Siti Dispatcher',
+      inputOperatorName: 'Siti Rahmawati',
+      inputOperatorUid: 'cs_1',
+      reassignmentCount: 0,
+      dateKey: '2026-12-09',
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+});
+
+test('20. Create pickup with valid legacy district field -> ALLOWED', async () => {
+  const csDb = authedDb('cs_1', 'cs.pagi@dispatcher.jnesalatiga.local', true);
+  await assertSucceeds(
+    csDb.collection('pickups').doc('p_valid_district').set({
+      ticketCode: 'SLG-20261209-202',
+      customerName: 'Toko Lama Sidorejo',
+      customerPhone: '081234567892',
+      address: 'Jl. Diponegoro No. 22, Sidorejo',
+      district: 'Sidorejo',
+      lat: -7.3264,
+      lng: 110.4996,
+      packageCount: 1,
+      estimatedWeightKg: 1.5,
+      status: 'pending',
+      assignedCourierId: '',
+      assignedCourierName: 'Belum Ditugaskan',
+      createdById: 'cs_1',
+      createdByName: 'Siti Dispatcher',
+      inputOperatorName: 'Siti Rahmawati',
+      inputOperatorUid: 'cs_1',
+      reassignmentCount: 0,
+      dateKey: '2026-12-09',
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+});
+
+test('21. Create pickup with invalid district field -> DENIED', async () => {
+  const csDb = authedDb('cs_1', 'cs.pagi@dispatcher.jnesalatiga.local', true);
+  await assertFails(
+    csDb.collection('pickups').doc('p_invalid_district').set({
+      ticketCode: 'SLG-20261209-203',
+      customerName: 'Toko Kec Invalid',
+      customerPhone: '081234567893',
+      address: 'Jl. Merbabu No. 3, Salatiga',
+      district: 'Banyumanik',
+      lat: -7.3264,
+      lng: 110.4996,
+      packageCount: 1,
+      estimatedWeightKg: 1,
+      status: 'pending',
+      assignedCourierId: '',
+      assignedCourierName: 'Belum Ditugaskan',
+      createdById: 'cs_1',
+      createdByName: 'Siti Dispatcher',
+      inputOperatorName: 'Siti Rahmawati',
+      inputOperatorUid: 'cs_1',
+      reassignmentCount: 0,
+      dateKey: '2026-12-09',
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+});
+
 assert.ok(true);

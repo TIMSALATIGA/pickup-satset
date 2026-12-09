@@ -298,7 +298,8 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                   <div>
                     <h3 className="text-base font-bold text-slate-900">{p.customerName}</h3>
                     <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                      Kec. {p.district} · {p.packageCount} koli · {p.estimatedWeightKg} kg
+                      {p.district ? `Kec. ${p.district} · ` : ''}
+                      {p.packageCount} koli · {p.estimatedWeightKg} kg
                     </p>
                   </div>
 
