@@ -3,9 +3,7 @@ import {
   AlertCircle,
   Check,
   ChevronDown,
-  Filter,
   Inbox,
-  List,
   Plus,
   Search,
   UserCheck,
@@ -50,7 +48,6 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
   // Left Panel: Pickup List states
   const [leftSearchInput, setLeftSearchInput] = useState('');
   const [leftSearchApplied, setLeftSearchApplied] = useState('');
-  const [leftFilterOpen, setLeftFilterOpen] = useState(false);
   const [leftScope, setLeftScope] = useState<'queue' | 'all'>('queue');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
@@ -58,7 +55,6 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
   const [selectedCourierId, setSelectedCourierId] = useState<string>('');
   const [rightSearchInput, setRightSearchInput] = useState('');
   const [rightSearchApplied, setRightSearchApplied] = useState('');
-  const [rightFilterOpen, setRightFilterOpen] = useState(false);
   const [rightScope, setRightScope] = useState<'active' | 'all'>('active');
 
   const [assigningId, setAssigningId] = useState<string | null>(null);
@@ -384,60 +380,32 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
               <h2 className="text-sm font-extrabold text-[#0F3D4C] tabular-nums">
                 Pickup list ({leftPickups.length})
               </h2>
-              <div className="flex items-center gap-1.5">
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+              <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg text-[11px]">
                 <button
                   type="button"
-                  title="Filter antrean pickup"
-                  onClick={() => setLeftFilterOpen((v) => !v)}
-                  className={`p-1.5 rounded-lg border transition-colors ${
-                    leftFilterOpen || leftScope !== 'queue'
-                      ? 'border-[#0F3D4C] bg-[#E2EDF1] text-[#0F3D4C]'
-                      : 'border-transparent text-[#0F3D4C] hover:bg-slate-100'
+                  onClick={() => setLeftScope('all')}
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                    leftScope === 'all' ? 'bg-white text-[#0F3D4C] shadow-xs' : 'text-slate-600'
                   }`}
                 >
-                  <Filter className="w-4 h-4" />
+                  Semua Masuk
                 </button>
                 <button
                   type="button"
-                  title="Tampilkan hanya yang belum di-assign / semua masuk"
-                  onClick={() => setLeftScope((s) => (s === 'all' ? 'queue' : 'all'))}
-                  className={`p-1.5 rounded-lg border transition-colors ${
+                  onClick={() => setLeftScope('queue')}
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
                     leftScope === 'queue'
-                      ? 'border-[#0F3D4C] bg-[#E2EDF1] text-[#0F3D4C]'
-                      : 'border-transparent text-[#0F3D4C] hover:bg-slate-100'
+                      ? 'bg-white text-[#0F3D4C] shadow-xs'
+                      : 'text-slate-600'
                   }`}
                 >
-                  <List className="w-4 h-4" />
+                  Belum Di-assign
                 </button>
               </div>
             </div>
-
-            {leftFilterOpen && (
-              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100">
-                <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setLeftScope('all')}
-                    className={`px-2.5 py-1 rounded-md font-semibold ${
-                      leftScope === 'all' ? 'bg-white text-[#0F3D4C] shadow-xs' : 'text-slate-600'
-                    }`}
-                  >
-                    Semua Masuk
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLeftScope('queue')}
-                    className={`px-2.5 py-1 rounded-md font-semibold ${
-                      leftScope === 'queue'
-                        ? 'bg-white text-[#0F3D4C] shadow-xs'
-                        : 'text-slate-600'
-                    }`}
-                  >
-                    Belum Di-assign
-                  </button>
-                </div>
-              </div>
-            )}
 
             <form
               onSubmit={(e) => {
@@ -578,60 +546,32 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
               <h2 className="text-sm font-extrabold text-[#0F3D4C] tabular-nums">
                 Courier ({courierTasks.length})
               </h2>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  title="Filter status tugas kurir"
-                  onClick={() => setRightFilterOpen((v) => !v)}
-                  className={`p-1.5 rounded-lg border transition-colors ${
-                    rightFilterOpen || rightScope !== 'active'
-                      ? 'border-[#0F3D4C] bg-[#E2EDF1] text-[#0F3D4C]'
-                      : 'border-transparent text-[#0F3D4C] hover:bg-slate-100'
-                  }`}
-                >
-                  <Filter className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  title="Tampilkan aktif / semua status hari ini"
-                  onClick={() => setRightScope((s) => (s === 'active' ? 'all' : 'active'))}
-                  className={`p-1.5 rounded-lg border transition-colors ${
-                    rightScope === 'all'
-                      ? 'border-[#0F3D4C] bg-[#E2EDF1] text-[#0F3D4C]'
-                      : 'border-transparent text-[#0F3D4C] hover:bg-slate-100'
-                  }`}
-                >
-                  <List className="w-4 h-4" />
-                </button>
-              </div>
             </div>
 
-            {rightFilterOpen && (
-              <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg text-[11px] w-fit">
-                <button
-                  type="button"
-                  onClick={() => setRightScope('active')}
-                  className={`px-2.5 py-1 rounded-md font-semibold ${
-                    rightScope === 'active'
-                      ? 'bg-white text-[#0F3D4C] shadow-xs'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  Task Aktif
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRightScope('all')}
-                  className={`px-2.5 py-1 rounded-md font-semibold ${
-                    rightScope === 'all'
-                      ? 'bg-white text-[#0F3D4C] shadow-xs'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  Semua Status
-                </button>
-              </div>
-            )}
+            <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg text-[11px] w-fit">
+              <button
+                type="button"
+                onClick={() => setRightScope('active')}
+                className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                  rightScope === 'active'
+                    ? 'bg-white text-[#0F3D4C] shadow-xs'
+                    : 'text-slate-600'
+                }`}
+              >
+                Task Aktif
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightScope('all')}
+                className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                  rightScope === 'all'
+                    ? 'bg-white text-[#0F3D4C] shadow-xs'
+                    : 'text-slate-600'
+                }`}
+              >
+                Semua Status
+              </button>
+            </div>
 
             <select
               ref={courierSelectRef}
