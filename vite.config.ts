@@ -15,6 +15,7 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
+          lang: 'id',
           name: 'JNE Salatiga Pickup Command',
           short_name: 'JNE Pickup',
           description:
