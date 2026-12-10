@@ -487,6 +487,85 @@
         }
       },
       "required": ["pickupId", "ticketCode", "uploadedById", "dataUrl", "createdAt"]
+    },
+    "SavedCustomer": {
+      "title": "SavedCustomer",
+      "description": "Recurring customer directory entry auto-saved from pickup requests for fast autocomplete; full edit/delete restricted to superadmin and Branch Head.",
+      "type": "object",
+      "properties": {
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "customerPhone": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s]{8,24}$"
+        },
+        "address": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 300
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "usageCount": {
+          "type": "number"
+        },
+        "lastPickupId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastTicketCode": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^SLG-[0-9]{8}-[0-9]{3,4}$"
+        },
+        "lastPickupAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdById": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastUsedById": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "customerName",
+        "customerPhone",
+        "address",
+        "lat",
+        "lng",
+        "usageCount",
+        "createdById",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -517,6 +596,10 @@
     "/pickup_proofs/{proofId}": {
       "schema": { "$ref": "#/entities/PickupProof" },
       "description": "Compressed courier pickup/failure photo proofs referenced via fsproof://{proofId}."
+    },
+    "/saved_customers/{customerId}": {
+      "schema": { "$ref": "#/entities/SavedCustomer" },
+      "description": "Recurring customer profiles and addresses auto-saved from pickup inputs for dispatcher autocomplete."
     }
   }
 }

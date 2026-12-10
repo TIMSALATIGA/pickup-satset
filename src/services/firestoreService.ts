@@ -30,9 +30,11 @@ import {
   SALATIGA_CENTER_COORDS,
   STATUS_META,
   SalatigaDistrict,
+  SavedCustomer,
   StaffAccount,
   UserProfile,
   UserRole,
+  canManageCustomerDirectory,
   canReopenFailedPickups,
 } from '../types';
 
@@ -174,6 +176,53 @@ export function mapNotification(id: string, data: Record<string, unknown>): Noti
     createdById: String(data.createdById || ''),
     createdAt: toDate(data.createdAt),
   };
+}
+
+export function mapSavedCustomer(id: string, data: Record<string, unknown>): SavedCustomer {
+  return {
+    id,
+    customerName: String(data.customerName || ''),
+    customerPhone: String(data.customerPhone || ''),
+    address: String(data.address || ''),
+    lat: Number(data.lat ?? SALATIGA_CENTER_COORDS.lat),
+    lng: Number(data.lng ?? SALATIGA_CENTER_COORDS.lng),
+    notes: data.notes ? String(data.notes) : undefined,
+    usageCount: Number(data.usageCount ?? 1),
+    lastPickupId: data.lastPickupId ? String(data.lastPickupId) : undefined,
+    lastTicketCode: data.lastTicketCode ? String(data.lastTicketCode) : undefined,
+    lastPickupAt: toDate(data.lastPickupAt),
+    createdById: String(data.createdById || ''),
+    lastUsedById: data.lastUsedById ? String(data.lastUsedById) : undefined,
+    createdAt: toDate(data.createdAt),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+function hashFnv1a32(input: string, seed = 0x811c9dc5): string {
+  let hash = seed >>> 0;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(36).padStart(7, '0');
+}
+
+export function buildSavedCustomerDocId(
+  customerName: string,
+  customerPhone: string,
+  address: string
+): string {
+  const normName = customerName.trim().toLowerCase().replace(/\s+/g, ' ');
+  const normPhone = customerPhone.trim().replace(/[\s-]+/g, '');
+  const normAddress = address.trim().toLowerCase().replace(/\s+/g, ' ');
+  const composite = `${normName}|${normPhone}|${normAddress}`;
+  const h1 = hashFnv1a32(composite, 0x811c9dc5);
+  const h2 = hashFnv1a32(`${normAddress}|${normName}|${normPhone}`, 0x9e3779b9);
+  const slug = normName
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 20) || 'cust';
+  return `cust_${slug}_${h1}_${h2}`.slice(0, 64);
 }
 
 export type AuthResolution =
@@ -552,9 +601,154 @@ export async function createPickupRequest(
 
   try {
     await batch.commit();
-    return { pickupId, ticketCode };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `pickups/${pickupId}`);
+  }
+
+  // Non-blocking auto-save of customer address profile for autocomplete suggestions
+  await upsertSavedCustomerFromPickup(actor, {
+    customerName,
+    customerPhone,
+    address,
+    lat: Number(input.lat),
+    lng: Number(input.lng),
+    notes,
+    pickupId,
+    ticketCode,
+  }).catch(() => undefined);
+
+  return { pickupId, ticketCode };
+}
+
+export async function upsertSavedCustomerFromPickup(
+  actor: UserProfile,
+  params: {
+    customerName: string;
+    customerPhone: string;
+    address: string;
+    lat: number;
+    lng: number;
+    notes?: string;
+    pickupId: string;
+    ticketCode: string;
+  }
+): Promise<string> {
+  const customerName = params.customerName.trim().slice(0, FIELD_LIMITS.customerNameMax);
+  const customerPhone = params.customerPhone.trim().slice(0, FIELD_LIMITS.phoneMax);
+  const address = params.address.trim().slice(0, FIELD_LIMITS.addressMax);
+  const cleanNotes = (params.notes || '').trim().slice(0, FIELD_LIMITS.notesMax);
+
+  if (customerName.length < 2 || !FIELD_PATTERNS.phone.test(customerPhone) || address.length < 5) {
+    return '';
+  }
+
+  const customerId = buildSavedCustomerDocId(customerName, customerPhone, address);
+  const customerRef = doc(db, 'saved_customers', customerId);
+  const lat = Math.max(-90, Math.min(90, Number(params.lat) || SALATIGA_CENTER_COORDS.lat));
+  const lng = Math.max(-180, Math.min(180, Number(params.lng) || SALATIGA_CENTER_COORDS.lng));
+
+  const existingSnap = await getDoc(customerRef);
+  if (!existingSnap.exists()) {
+    await setDoc(customerRef, {
+      customerName,
+      customerPhone,
+      address,
+      lat,
+      lng,
+      ...(cleanNotes ? { notes: cleanNotes } : {}),
+      usageCount: 1,
+      lastPickupId: params.pickupId,
+      lastTicketCode: params.ticketCode,
+      lastPickupAt: serverTimestamp(),
+      createdById: actor.uid,
+      lastUsedById: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return customerId;
+  }
+
+  const existingData = existingSnap.data();
+  const prevCount = Math.max(1, Number(existingData.usageCount || 1));
+  const nextCount = Math.min(100000, prevCount + 1);
+
+  await updateDoc(customerRef, {
+    lat,
+    lng,
+    ...(cleanNotes ? { notes: cleanNotes } : {}),
+    usageCount: nextCount,
+    lastUsedById: actor.uid,
+    lastPickupId: params.pickupId,
+    lastTicketCode: params.ticketCode,
+    lastPickupAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return customerId;
+}
+
+export async function updateSavedCustomerDetails(
+  actor: UserProfile,
+  customerId: string,
+  updates: {
+    customerName: string;
+    customerPhone: string;
+    address: string;
+    lat: number;
+    lng: number;
+    notes?: string;
+  }
+): Promise<void> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  if (!canManageCustomerDirectory(effectiveRole)) {
+    throw new Error(
+      'Hanya Control Tower Lead (Superadmin) dan Branch Head yang dapat mengedit data pelanggan tersimpan.'
+    );
+  }
+
+  const customerName = updates.customerName.trim().slice(0, FIELD_LIMITS.customerNameMax);
+  const customerPhone = updates.customerPhone.trim().slice(0, FIELD_LIMITS.phoneMax);
+  const address = updates.address.trim().slice(0, FIELD_LIMITS.addressMax);
+  const notes = (updates.notes || '').trim().slice(0, FIELD_LIMITS.notesMax);
+
+  if (customerName.length < 2) throw new Error('Nama pengirim minimal 2 karakter.');
+  if (!FIELD_PATTERNS.phone.test(customerPhone)) {
+    throw new Error('Nomor WA pengirim tidak valid (8–24 digit).');
+  }
+  if (address.length < 5) throw new Error('Alamat pickup minimal 5 karakter.');
+
+  const lat = Math.max(-90, Math.min(90, Number(updates.lat) || SALATIGA_CENTER_COORDS.lat));
+  const lng = Math.max(-180, Math.min(180, Number(updates.lng) || SALATIGA_CENTER_COORDS.lng));
+
+  try {
+    await updateDoc(doc(db, 'saved_customers', customerId), {
+      customerName,
+      customerPhone,
+      address,
+      lat,
+      lng,
+      notes,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `saved_customers/${customerId}`);
+  }
+}
+
+export async function deleteSavedCustomer(
+  actor: UserProfile,
+  customerId: string
+): Promise<void> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  if (!canManageCustomerDirectory(effectiveRole)) {
+    throw new Error(
+      'Hanya Control Tower Lead (Superadmin) dan Branch Head yang dapat menghapus data pelanggan tersimpan.'
+    );
+  }
+
+  try {
+    await deleteDoc(doc(db, 'saved_customers', customerId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `saved_customers/${customerId}`);
   }
 }
 

@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookUser,
   Check,
   ClipboardPaste,
   Copy,
@@ -9,8 +10,12 @@ import {
   MessageSquarePlus,
   Search,
   Send,
+  X,
 } from 'lucide-react';
-import { createPickupRequest } from '../services/firestoreService';
+import {
+  buildSavedCustomerDocId,
+  createPickupRequest,
+} from '../services/firestoreService';
 import {
   FIELD_LIMITS,
   PickupRequest,
@@ -18,6 +23,7 @@ import {
   ROLE_LABELS,
   SALATIGA_CENTER_COORDS,
   STATUS_META,
+  SavedCustomer,
   StaffAccount,
   UserProfile,
   canExecutePickupTasks,
@@ -33,18 +39,22 @@ interface CSWorkspaceProps {
   currentUser: UserProfile;
   pickups: PickupRequest[];
   couriers: StaffAccount[];
+  savedCustomers?: SavedCustomer[];
   activeTaskCountByCourier: Record<string, number>;
   onSelectPickup: (pickup: PickupRequest) => void;
   onRequestEdit: (pickup: PickupRequest) => void;
+  onOpenCustomerDirectory?: () => void;
 }
 
 export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
   currentUser,
   pickups,
   couriers,
+  savedCustomers = [],
   activeTaskCountByCourier,
   onSelectPickup,
   onRequestEdit,
+  onOpenCustomerDirectory,
 }) => {
   const activeCouriers = useMemo(
     () => couriers.filter((c) => canExecutePickupTasks(c.role) && c.isActive),
@@ -67,6 +77,11 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
   const [selectedCourierId, setSelectedCourierId] = useState('');
   const [showMapPicker, setShowMapPicker] = useState(false);
 
+  const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const [selectedCustomerHint, setSelectedCustomerHint] = useState<string | null>(null);
+  const customerComboboxRef = useRef<HTMLDivElement | null>(null);
+
   const [pasteNotice, setPasteNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
@@ -78,6 +93,135 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
 
   const [statusFilter, setStatusFilter] = useState<'all' | 'mismatch' | PickupStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        customerComboboxRef.current &&
+        !customerComboboxRef.current.contains(event.target as Node)
+      ) {
+        setShowCustomerDropdown(false);
+        setHighlightedIndex(-1);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  const directoryCandidates = useMemo(() => {
+    const byId = new Map<string, SavedCustomer>();
+    const knownCompositeIds = new Set<string>();
+
+    for (const sc of savedCustomers) {
+      byId.set(sc.id, sc);
+      knownCompositeIds.add(
+        buildSavedCustomerDocId(sc.customerName, sc.customerPhone, sc.address)
+      );
+    }
+
+    const fallbackMap = new Map<string, SavedCustomer>();
+    for (const p of pickups) {
+      const name = p.customerName.trim();
+      const phone = p.customerPhone.trim();
+      const addr = p.address.trim();
+      if (name.length < 2 || phone.length < 8 || addr.length < 5) continue;
+
+      const compositeId = buildSavedCustomerDocId(name, phone, addr);
+      if (byId.has(compositeId) || knownCompositeIds.has(compositeId)) continue;
+
+      const existing = fallbackMap.get(compositeId);
+      if (!existing) {
+        fallbackMap.set(compositeId, {
+          id: compositeId,
+          customerName: name,
+          customerPhone: phone,
+          address: addr,
+          lat: p.lat,
+          lng: p.lng,
+          notes: p.notes,
+          usageCount: 1,
+          lastPickupId: p.id,
+          lastTicketCode: p.ticketCode,
+          lastPickupAt: p.createdAt,
+          createdById: p.createdById,
+          createdAt: p.createdAt,
+          updatedAt: p.updatedAt,
+        });
+      } else {
+        existing.usageCount += 1;
+        if (!existing.notes && p.notes) existing.notes = p.notes;
+      }
+    }
+
+    return [...byId.values(), ...fallbackMap.values()].sort((a, b) => {
+      if (b.usageCount !== a.usageCount) return b.usageCount - a.usageCount;
+      const bTime = b.lastPickupAt?.getTime() || b.updatedAt?.getTime() || 0;
+      const aTime = a.lastPickupAt?.getTime() || a.updatedAt?.getTime() || 0;
+      if (bTime !== aTime) return bTime - aTime;
+      return a.customerName.localeCompare(b.customerName, 'id');
+    });
+  }, [savedCustomers, pickups]);
+
+  const customerSuggestions = useMemo(() => {
+    const q = customerName.trim().toLowerCase();
+    if (!q) {
+      return directoryCandidates.slice(0, 8);
+    }
+
+    const scored: Array<{ item: SavedCustomer; score: number }> = [];
+    for (const item of directoryCandidates) {
+      const nameLower = item.customerName.toLowerCase();
+      const addrLower = item.address.toLowerCase();
+      const phoneNorm = item.customerPhone.toLowerCase();
+
+      let score = 0;
+      if (nameLower.startsWith(q)) score = 4;
+      else if (nameLower.includes(q)) score = 3;
+      else if (addrLower.includes(q)) score = 2;
+      else if (phoneNorm.includes(q)) score = 1;
+
+      if (score > 0) {
+        scored.push({ item, score });
+      }
+    }
+
+    scored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (b.item.usageCount !== a.item.usageCount) {
+        return b.item.usageCount - a.item.usageCount;
+      }
+      const bTime = b.item.lastPickupAt?.getTime() || b.item.updatedAt?.getTime() || 0;
+      const aTime = a.item.lastPickupAt?.getTime() || a.item.updatedAt?.getTime() || 0;
+      if (bTime !== aTime) return bTime - aTime;
+      return a.item.customerName.localeCompare(b.item.customerName, 'id');
+    });
+
+    return scored.slice(0, 10).map((s) => s.item);
+  }, [directoryCandidates, customerName]);
+
+  const handleSelectCustomerSuggestion = (item: SavedCustomer) => {
+    setCustomerName(item.customerName);
+    setCustomerPhone(item.customerPhone);
+    setAddress(item.address);
+    setCoords({ lat: item.lat, lng: item.lng });
+    setNotes(item.notes || '');
+    setSelectedCustomerHint(item.customerName);
+    setShowCustomerDropdown(false);
+    setHighlightedIndex(-1);
+  };
+
+  const handleClearAutofilledCustomer = () => {
+    setCustomerName('');
+    setCustomerPhone('');
+    setAddress('');
+    setCoords({
+      lat: SALATIGA_CENTER_COORDS.lat,
+      lng: SALATIGA_CENTER_COORDS.lng,
+    });
+    setNotes('');
+    setSelectedCustomerHint(null);
+    setHighlightedIndex(-1);
+  };
 
   const suggestCourier = (): string => {
     if (activeCouriers.length === 0) return '';
@@ -196,6 +340,9 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
       setNotes('');
       setSelectedCourierId('');
       setShowMapPicker(false);
+      setShowCustomerDropdown(false);
+      setHighlightedIndex(-1);
+      setSelectedCustomerHint(null);
       setPasteNotice('');
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Gagal membuat tiket pickup.');
@@ -262,26 +409,38 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left: Input Pickup Form + WhatsApp Parser */}
         <section className="xl:col-span-5 rounded-xl border border-slate-200 bg-white overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <MessageSquarePlus className="w-5 h-5 text-[#0F3D4C]" />
-              <div>
+          <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <MessageSquarePlus className="w-5 h-5 text-[#0F3D4C] shrink-0" />
+              <div className="min-w-0">
                 <h2 className="text-sm font-bold text-slate-900">
                   Input Pickup Request (WhatsApp)
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Tempel format pesan WA pelanggan atau isi manual
+                  Tempel format pesan WA, pilih pelanggan tersimpan, atau isi manual
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handlePasteFromClipboard}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-            >
-              <ClipboardPaste className="w-3.5 h-3.5 text-[#0F3D4C]" />
-              Paste
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {onOpenCustomerDirectory && (
+                <button
+                  type="button"
+                  onClick={onOpenCustomerDirectory}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F3D4C] hover:bg-slate-100 whitespace-nowrap shrink-0"
+                >
+                  <BookUser className="w-3.5 h-3.5" />
+                  Buku Pelanggan
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handlePasteFromClipboard}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5 text-[#0F3D4C]" />
+                Paste
+              </button>
+            </div>
           </div>
 
           <form onSubmit={handleSubmit} className="p-5 space-y-4">
@@ -332,19 +491,158 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Nama Pengirim / Toko
-                </label>
+              <div ref={customerComboboxRef} className="relative">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Nama Pengirim / Toko
+                  </label>
+                  {directoryCandidates.length > 0 && (
+                    <span className="text-[11px] text-slate-400 tabular-nums">
+                      {directoryCandidates.length} tersimpan
+                    </span>
+                  )}
+                </div>
                 <input
                   type="text"
                   required
+                  autoComplete="off"
+                  role="combobox"
+                  aria-expanded={showCustomerDropdown && customerSuggestions.length > 0}
+                  aria-autocomplete="list"
+                  aria-controls="saved-customer-suggestions"
                   maxLength={FIELD_LIMITS.customerNameMax}
                   value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="Contoh: Toko Batik Merbabu"
+                  onFocus={() => {
+                    if (directoryCandidates.length > 0) {
+                      setShowCustomerDropdown(true);
+                    }
+                  }}
+                  onChange={(e) => {
+                    setCustomerName(e.target.value);
+                    setSelectedCustomerHint(null);
+                    setShowCustomerDropdown(true);
+                    setHighlightedIndex(-1);
+                  }}
+                  onKeyDown={(e) => {
+                    if (!showCustomerDropdown || customerSuggestions.length === 0) {
+                      if (e.key === 'ArrowDown' && directoryCandidates.length > 0) {
+                        setShowCustomerDropdown(true);
+                        setHighlightedIndex(0);
+                        e.preventDefault();
+                      }
+                      return;
+                    }
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setHighlightedIndex((prev) =>
+                        prev < customerSuggestions.length - 1 ? prev + 1 : 0
+                      );
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setHighlightedIndex((prev) =>
+                        prev > 0 ? prev - 1 : customerSuggestions.length - 1
+                      );
+                    } else if (e.key === 'Enter' && highlightedIndex >= 0) {
+                      const picked = customerSuggestions[highlightedIndex];
+                      if (picked) {
+                        e.preventDefault();
+                        handleSelectCustomerSuggestion(picked);
+                      }
+                    } else if (e.key === 'Escape') {
+                      setShowCustomerDropdown(false);
+                      setHighlightedIndex(-1);
+                    }
+                  }}
+                  placeholder="Ketik nama toko / pengirim..."
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                 />
+
+                {showCustomerDropdown && customerSuggestions.length > 0 && (
+                  <div
+                    id="saved-customer-suggestions"
+                    role="listbox"
+                    className="absolute left-0 right-0 sm:w-[390px] z-30 mt-1.5 rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden"
+                  >
+                    <div className="px-3 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span>
+                        {customerName.trim()
+                          ? 'Pelanggan cocok dari riwayat & database'
+                          : 'Pelanggan langganan tersimpan'}
+                      </span>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setShowCustomerDropdown(false);
+                          setHighlightedIndex(-1);
+                        }}
+                        className="text-slate-400 hover:text-slate-700"
+                        aria-label="Tutup daftar saran"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                      {customerSuggestions.map((item, idx) => {
+                        const isHighlighted = idx === highlightedIndex;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            role="option"
+                            aria-selected={isHighlighted}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              handleSelectCustomerSuggestion(item);
+                            }}
+                            onMouseEnter={() => setHighlightedIndex(idx)}
+                            className={`w-full text-left px-3 py-2.5 transition-colors ${
+                              isHighlighted ? 'bg-slate-100' : 'hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-slate-900 truncate">
+                                {item.customerName}
+                              </span>
+                              <span className="text-[11px] font-mono tabular-nums text-slate-600 shrink-0">
+                                {item.customerPhone}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-600 line-clamp-1 mt-0.5">
+                              {item.address}
+                            </div>
+                            <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5 truncate">
+                              <span className="tabular-nums shrink-0">
+                                {item.usageCount}x pickup
+                              </span>
+                              {item.notes && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="truncate text-slate-500">{item.notes}</span>
+                                </>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {selectedCustomerHint && (
+                  <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[#0F3D4C]">
+                    <span className="truncate">
+                      Terisi otomatis dari data <strong>{selectedCustomerHint}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleClearAutofilledCustomer}
+                      className="font-semibold text-slate-500 hover:text-[#C83232] whitespace-nowrap shrink-0"
+                    >
+                      Kosongkan
+                    </button>
+                  </div>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">

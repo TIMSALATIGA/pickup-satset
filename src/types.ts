@@ -128,6 +128,24 @@ export interface NotificationItem {
   createdAt: Date | null;
 }
 
+export interface SavedCustomer {
+  id: string;
+  customerName: string;
+  customerPhone: string;
+  address: string;
+  lat: number;
+  lng: number;
+  notes?: string;
+  usageCount: number;
+  lastPickupId?: string;
+  lastTicketCode?: string;
+  lastPickupAt: Date | null;
+  createdById: string;
+  lastUsedById?: string;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
 export const FIELD_LIMITS = {
   emailMax: 160,
   displayNameMax: 80,
@@ -170,6 +188,10 @@ export function canExecutePickupTasks(role: UserRole): boolean {
 
 export function canReopenFailedPickups(role: UserRole): boolean {
   return role === 'superadmin' || role === 'atasan' || role === 'admin';
+}
+
+export function canManageCustomerDirectory(role: UserRole): boolean {
+  return role === 'superadmin' || role === 'atasan';
 }
 
 export function usernameToDispatcherEmail(username: string): string {

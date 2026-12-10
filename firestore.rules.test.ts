@@ -1024,4 +1024,167 @@ test('25. Legacy task with untouched empty inputOperatorName and mixed-case unli
   await assertSucceeds(batch.commit());
 });
 
+test('26. saved_customers PII isolation & create: dispatchers allowed, kurir/driver denied, shadow fields denied', async () => {
+  const csDb = authedDb('cs_1', 'cs.pagi@dispatcher.jnesalatiga.local', true);
+  const kurirDb = authedDb('kurir_1', 'kurir.andi@gmail.com');
+
+  await assertSucceeds(
+    csDb.collection('saved_customers').doc('cust_batik_1').set({
+      customerName: 'Toko Batik Merbabu',
+      customerPhone: '081234567890',
+      address: 'Jl. Diponegoro No. 12, Sidorejo',
+      lat: -7.3264,
+      lng: 110.4996,
+      notes: 'Masuk lewat pintu samping',
+      usageCount: 1,
+      lastPickupId: 'p1',
+      lastTicketCode: 'SLG-20261208-101',
+      lastPickupAt: serverTs(),
+      createdById: 'cs_1',
+      lastUsedById: 'cs_1',
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Dispatcher can get/list
+  await assertSucceeds(csDb.collection('saved_customers').doc('cust_batik_1').get());
+  await assertSucceeds(csDb.collection('saved_customers').limit(10).get());
+
+  // Field courier cannot read or write customer directory PII
+  await assertFails(kurirDb.collection('saved_customers').doc('cust_batik_1').get());
+  await assertFails(kurirDb.collection('saved_customers').limit(10).get());
+  await assertFails(
+    kurirDb.collection('saved_customers').doc('cust_kurir_spoof').set({
+      customerName: 'Spoof Toko',
+      customerPhone: '081234567899',
+      address: 'Jl. Sudirman No. 1',
+      lat: -7.3264,
+      lng: 110.4996,
+      usageCount: 1,
+      createdById: 'kurir_1',
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Shadow field rejected
+  await assertFails(
+    csDb.collection('saved_customers').doc('cust_shadow').set({
+      customerName: 'Toko Shadow',
+      customerPhone: '081234567899',
+      address: 'Jl. Sudirman No. 2',
+      lat: -7.3264,
+      lng: 110.4996,
+      usageCount: 1,
+      createdById: 'cs_1',
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+      vipFlag: true,
+    })
+  );
+});
+
+test('27. saved_customers auto-upsert by cs/admin allowed for operational metadata, but identity edit and delete denied', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = tsNow();
+    await db.collection('saved_customers').doc('cust_repeat_1').set({
+      customerName: 'CV Jaya Abadi',
+      customerPhone: '081226001234',
+      address: 'Jl. Imam Bonjol No. 50, Salatiga',
+      lat: -7.3264,
+      lng: 110.4996,
+      notes: 'Ambil sore',
+      usageCount: 1,
+      createdById: 'cs_1',
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const csDb = authedDb('cs_1', 'cs.pagi@dispatcher.jnesalatiga.local', true);
+  const adminDb = authedDb('admin_1', 'admin.salatiga@gmail.com');
+
+  // Repeat pickup metadata update allowed for dispatcher
+  await assertSucceeds(
+    csDb.collection('saved_customers').doc('cust_repeat_1').update({
+      notes: 'Ambil jam 15.00 WIB',
+      lat: -7.327,
+      lng: 110.501,
+      usageCount: 2,
+      lastUsedById: 'cs_1',
+      lastPickupId: 'p_repeat',
+      lastTicketCode: 'SLG-20261210-105',
+      lastPickupAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // cs and admin cannot edit identity fields (customerName / customerPhone / address) or delete
+  await assertFails(
+    csDb.collection('saved_customers').doc('cust_repeat_1').update({
+      customerName: 'Nama Diubah CS',
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    adminDb.collection('saved_customers').doc('cust_repeat_1').update({
+      address: 'Alamat Diubah Admin',
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(csDb.collection('saved_customers').doc('cust_repeat_1').delete());
+  await assertFails(adminDb.collection('saved_customers').doc('cust_repeat_1').delete());
+});
+
+test('28. superadmin and atasan (Branch Head) can edit all customer fields and delete saved_customers', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = tsNow();
+    await db.collection('saved_customers').doc('cust_branch_1').set({
+      customerName: 'Toko Roti Lama',
+      customerPhone: '081226009999',
+      address: 'Jl. Pemuda No. 8, Salatiga',
+      lat: -7.3264,
+      lng: 110.4996,
+      notes: 'Pintu depan',
+      usageCount: 3,
+      createdById: 'cs_1',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection('saved_customers').doc('cust_branch_2').set({
+      customerName: 'Toko Akan Dihapus',
+      customerPhone: '081226008888',
+      address: 'Jl. Veteran No. 9, Salatiga',
+      lat: -7.3264,
+      lng: 110.4996,
+      usageCount: 1,
+      createdById: 'cs_1',
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const atasanDb = authedDb('atasan_1', 'atasan.salatiga@gmail.com');
+  const superDb = authedDb('super_1', 'jnesala3@gmail.com');
+
+  await assertSucceeds(
+    atasanDb.collection('saved_customers').doc('cust_branch_1').update({
+      customerName: 'Toko Roti Cabang Pusat',
+      customerPhone: '081226007777',
+      address: 'Jl. Pemuda No. 8B, Salatiga',
+      lat: -7.328,
+      lng: 110.502,
+      notes: 'Pintu gerbang hijau',
+      updatedAt: serverTs(),
+    })
+  );
+
+  await assertSucceeds(atasanDb.collection('saved_customers').doc('cust_branch_2').delete());
+  await assertSucceeds(superDb.collection('saved_customers').doc('cust_branch_1').delete());
+});
+
 assert.ok(true);
+

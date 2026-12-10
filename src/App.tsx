@@ -18,6 +18,7 @@ import {
 } from 'firebase/firestore';
 import {
   BarChart3,
+  BookUser,
   ClipboardList,
   Eye,
   EyeOff,
@@ -37,6 +38,7 @@ import { AdminMonitorWorkspace } from './components/AdminMonitorWorkspace';
 import { AtasanDashboard } from './components/AtasanDashboard';
 import { CSWorkspace } from './components/CSWorkspace';
 import { CourierMobilePWA } from './components/CourierMobilePWA';
+import { CustomerDirectoryWorkspace } from './components/CustomerDirectoryWorkspace';
 import { EditPickupModal } from './components/EditPickupModal';
 import { NotificationCenter } from './components/NotificationCenter';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -49,6 +51,7 @@ import {
   mapCourierLocation,
   mapNotification,
   mapPickup,
+  mapSavedCustomer,
   mapStaffAccount,
   mapUserProfile,
   reopenFailedPickup,
@@ -59,20 +62,23 @@ import {
   NotificationItem,
   PickupRequest,
   ROLE_LABELS,
+  SavedCustomer,
   StaffAccount,
   UserProfile,
   UserRole,
+  canManageCustomerDirectory,
   canReopenFailedPickups,
   formatAccountIdentifier,
   isFieldAgentRole,
   usernameToDispatcherEmail,
 } from './types';
 
-type WorkspaceView = 'cs' | 'pickup_list' | 'kurir' | 'admin' | 'atasan' | 'superadmin';
+type WorkspaceView = 'cs' | 'pickup_list' | 'customers' | 'kurir' | 'admin' | 'atasan' | 'superadmin';
 
 const WORKSPACE_NAV: { id: WorkspaceView; label: string; icon: typeof ClipboardList }[] = [
   { id: 'cs', label: 'Pickup Dispatcher', icon: ClipboardList },
   { id: 'pickup_list', label: 'Pickup List', icon: ListChecks },
+  { id: 'customers', label: 'Buku Pelanggan', icon: BookUser },
   { id: 'kurir', label: 'Rider & Driver PWA', icon: Smartphone },
   { id: 'admin', label: 'Hub & Traffic Admin', icon: PackageCheck },
   { id: 'atasan', label: 'Dashboard', icon: BarChart3 },
@@ -108,6 +114,7 @@ export default function App() {
 
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
   const [pickups, setPickups] = useState<PickupRequest[]>([]);
+  const [savedCustomers, setSavedCustomers] = useState<SavedCustomer[]>([]);
   const [courierLocations, setCourierLocations] = useState<CourierLocation[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
@@ -361,6 +368,30 @@ export default function App() {
       )
     );
 
+    // 5. Saved Customers Directory (office roles only; kurir/driver isolated for PII)
+    if (!isFieldAgent) {
+      const qCustomers = query(collection(db, 'saved_customers'), limit(300));
+      unsubs.push(
+        onSnapshot(
+          qCustomers,
+          (snap) => {
+            const list = snap.docs
+              .map((d) => mapSavedCustomer(d.id, d.data()))
+              .sort((a, b) => {
+                if (b.usageCount !== a.usageCount) return b.usageCount - a.usageCount;
+                const bTime = b.updatedAt?.getTime() || b.lastPickupAt?.getTime() || 0;
+                const aTime = a.updatedAt?.getTime() || a.lastPickupAt?.getTime() || 0;
+                return bTime - aTime;
+              });
+            setSavedCustomers(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'saved_customers')
+        )
+      );
+    } else {
+      setSavedCustomers([]);
+    }
+
     return () => {
       unsubs.forEach((u) => u());
     };
@@ -418,7 +449,11 @@ export default function App() {
     }
     if (role === 'atasan') {
       return WORKSPACE_NAV.filter(
-        (v) => v.id === 'atasan' || v.id === 'cs' || v.id === 'pickup_list'
+        (v) =>
+          v.id === 'atasan' ||
+          v.id === 'cs' ||
+          v.id === 'pickup_list' ||
+          v.id === 'customers'
       );
     }
     if (role === 'cs') {
@@ -996,9 +1031,15 @@ export default function App() {
                 currentUser={profile}
                 pickups={pickups}
                 couriers={staffAccounts}
+                savedCustomers={savedCustomers}
                 activeTaskCountByCourier={activeTaskCountByCourier}
                 onSelectPickup={setSelectedPickup}
                 onRequestEdit={setEditTarget}
+                onOpenCustomerDirectory={
+                  canManageCustomerDirectory(profile.role)
+                    ? () => setActiveView('customers')
+                    : undefined
+                }
               />
             )}
 
@@ -1015,6 +1056,14 @@ export default function App() {
                   onOpenCreateOrder={() => setActiveView('cs')}
                 />
               )}
+
+            {activeView === 'customers' && canManageCustomerDirectory(profile.role) && (
+              <CustomerDirectoryWorkspace
+                currentUser={profile}
+                savedCustomers={savedCustomers}
+                onNotify={showToast}
+              />
+            )}
 
             {activeView === 'kurir' && (
               <CourierMobilePWA

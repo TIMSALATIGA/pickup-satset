@@ -90,6 +90,10 @@ service cloud.firestore {
       return hasRole(['kurir', 'driver', 'admin']);
     }
 
+    function isCustomerDirectoryManager() {
+      return isBootstrappedSuperadmin() || hasRole(['superadmin', 'atasan']);
+    }
+
     function isAssignedCourier(assignedCourierId) {
       return isValidId(assignedCourierId)
         && (
@@ -313,6 +317,32 @@ service cloud.firestore {
         && data.dataUrl is string && data.dataUrl.size() >= 30 && data.dataUrl.size() <= 350000
         && data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,.*')
         && data.createdAt is timestamp;
+    }
+
+    function isValidSavedCustomer(data) {
+      return data.keys().hasAll([
+          'customerName', 'customerPhone', 'address', 'lat', 'lng',
+          'usageCount', 'createdById', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'customerName', 'customerPhone', 'address', 'lat', 'lng', 'notes',
+          'usageCount', 'lastPickupId', 'lastTicketCode', 'lastPickupAt',
+          'createdById', 'lastUsedById', 'createdAt', 'updatedAt'
+        ])
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
+        && data.customerPhone is string && data.customerPhone.size() >= 8 && data.customerPhone.size() <= 24 && data.customerPhone.matches('^[0-9+\\-\\s]{8,24}$')
+        && data.address is string && data.address.size() >= 5 && data.address.size() <= 300
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && (!data.keys().hasAny(['notes']) || (data.notes is string && data.notes.size() <= 400))
+        && data.usageCount is number && data.usageCount >= 1 && data.usageCount <= 100000
+        && (!data.keys().hasAny(['lastPickupId']) || isValidId(data.lastPickupId))
+        && (!data.keys().hasAny(['lastTicketCode']) || (data.lastTicketCode is string && data.lastTicketCode.size() >= 10 && data.lastTicketCode.size() <= 32 && data.lastTicketCode.matches('^SLG-[0-9]{8}-[0-9]{3,4}$')))
+        && (!data.keys().hasAny(['lastPickupAt']) || data.lastPickupAt is timestamp)
+        && data.createdById is string && isValidId(data.createdById)
+        && (!data.keys().hasAny(['lastUsedById']) || isValidId(data.lastUsedById))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // --- Collection Rules ---
@@ -614,6 +644,45 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/pickups/$(incoming().pickupId)).data.status != 'picked_up'
         && get(/databases/$(database)/documents/pickups/$(incoming().pickupId)).data.status != 'failed';
       allow update, delete: if false;
+    }
+
+    match /saved_customers/{customerId} {
+      allow get: if isVerified() && isValidId(customerId) && isDispatcher();
+      allow list: if isVerified() && isDispatcher();
+      allow create: if isVerified() && isValidId(customerId) && isValidSavedCustomer(incoming())
+        && isDispatcher()
+        && incoming().createdById == request.auth.uid
+        && (!incoming().keys().hasAny(['lastUsedById']) || incoming().lastUsedById == request.auth.uid)
+        && incoming().usageCount == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(customerId) && isValidSavedCustomer(incoming())
+        && incoming().createdById == existing().createdById
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isCustomerDirectoryManager()
+            && incoming().usageCount == existing().usageCount
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'customerName', 'customerPhone', 'address', 'lat', 'lng', 'notes', 'updatedAt'
+            ])
+          ) ||
+          (
+            isDispatcher()
+            && incoming().customerName == existing().customerName
+            && incoming().customerPhone == existing().customerPhone
+            && incoming().address == existing().address
+            && incoming().usageCount >= existing().usageCount
+            && incoming().usageCount <= existing().usageCount + 1
+            && (!incoming().keys().hasAny(['lastUsedById']) || incoming().lastUsedById == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lat', 'lng', 'notes', 'usageCount', 'lastUsedById',
+              'lastPickupId', 'lastTicketCode', 'lastPickupAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerified() && isValidId(customerId) && isCustomerDirectoryManager();
     }
   }
 }
