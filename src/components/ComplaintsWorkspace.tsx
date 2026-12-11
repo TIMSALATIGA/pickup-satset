@@ -169,7 +169,6 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
   const [category, setCategory] = useState<ComplaintCategory>('paket_terlambat');
   const [priority, setPriority] = useState<ComplaintPriority>('normal');
   const [sourceChannel, setSourceChannel] = useState<ComplaintChannel>('whatsapp');
-  const [summary, setSummary] = useState('');
   const [description, setDescription] = useState('');
   const [picUid, setPicUid] = useState(currentUser.uid);
   const [creating, setCreating] = useState(false);
@@ -444,7 +443,6 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
     setCategory('paket_terlambat');
     setPriority('normal');
     setSourceChannel('whatsapp');
-    setSummary('');
     setDescription('');
     setPicUid(currentUser.uid);
     setCreateError('');
@@ -455,6 +453,22 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
     e.preventDefault();
     if (creating) return;
     setCreateError('');
+
+    const cleanDescription = description.trim();
+    if (cleanDescription.length < 5) {
+      setCreateError('Keluhan minimal 5 karakter.');
+      return;
+    }
+
+    const normalizedSingleLine = cleanDescription.replace(/\s+/g, ' ').trim();
+    const firstValidLine = (
+      cleanDescription
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line.length >= 3) || normalizedSingleLine
+    ).trim();
+    const derivedSummary = firstValidLine.slice(0, FIELD_LIMITS.complaintSummaryMax);
+
     setCreating(true);
 
     const selectedPic = officeStaffOptions.find((o) => o.uid === picUid);
@@ -468,8 +482,8 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
         category,
         priority,
         sourceChannel,
-        summary,
-        description,
+        summary: derivedSummary,
+        description: cleanDescription,
         picUid,
         picName: picNameOnly,
       });
@@ -1077,30 +1091,15 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Judul / Ringkasan Singkat Keluhan *
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={FIELD_LIMITS.complaintSummaryMax}
-                  value={summary}
-                  onChange={(e) => setSummary(e.target.value)}
-                  placeholder="Misal: Paket belum bergerak di gateway tujuan sejak 3 hari lalu"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Kronologi &amp; Detail Keluhan *
+                  Keluhan *
                 </label>
                 <textarea
-                  rows={3}
+                  rows={4}
                   required
                   maxLength={FIELD_LIMITS.complaintDescMax}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Tuliskan keluhan lengkap pelanggan, isi paket/nilai bila relevan, dan permintaan tindak lanjut..."
+                  placeholder="Tuliskan keluhan pelanggan secara jelas beserta tindak lanjut yang diharapkan..."
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                 />
               </div>
@@ -1312,7 +1311,7 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-1.5">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Kronologi Awal Keluhan
+                    Keluhan
                   </div>
                   <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
                     {activeDetail.description}
