@@ -350,6 +350,80 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidComplaintCategory(c) {
+      return c in ['paket_terlambat', 'paket_rusak', 'paket_hilang', 'salah_kirim', 'kurir_pickup', 'cod_masalah', 'lainnya'];
+    }
+
+    function isValidComplaintPriority(p) {
+      return p in ['normal', 'high', 'urgent'];
+    }
+
+    function isValidComplaintStatus(s) {
+      return s in ['open', 'in_progress', 'waiting_customer', 'escalated', 'resolved', 'closed'];
+    }
+
+    function isValidComplaintChannel(ch) {
+      return ch in ['whatsapp', 'telepon', 'walk_in', 'sosmed', 'internal'];
+    }
+
+    function isValidComplaint(data) {
+      return data.keys().hasAll([
+          'ticketCode', 'customerName', 'customerPhone', 'category', 'priority',
+          'status', 'sourceChannel', 'summary', 'description', 'followUpCount',
+          'createdById', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ticketCode', 'awbNumber', 'relatedPickupCode', 'customerName', 'customerPhone',
+          'category', 'priority', 'status', 'sourceChannel', 'summary', 'description',
+          'picUid', 'picName', 'nextFollowUpDate', 'lastFollowUpNote', 'lastFollowUpAt',
+          'followUpCount', 'resolutionNote', 'createdById', 'createdByName',
+          'updatedById', 'resolvedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ticketCode is string && data.ticketCode.size() >= 10 && data.ticketCode.size() <= 32 && data.ticketCode.matches('^CMP-[0-9]{8}-[0-9]{3,4}$')
+        && (!data.keys().hasAny(['awbNumber']) || (data.awbNumber is string && data.awbNumber.size() <= 40))
+        && (!data.keys().hasAny(['relatedPickupCode']) || (data.relatedPickupCode is string && data.relatedPickupCode.size() <= 32))
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
+        && data.customerPhone is string && data.customerPhone.size() >= 8 && data.customerPhone.size() <= 24 && data.customerPhone.matches('^[0-9+\\-\\s]{8,24}$')
+        && data.category is string && isValidComplaintCategory(data.category)
+        && data.priority is string && isValidComplaintPriority(data.priority)
+        && data.status is string && isValidComplaintStatus(data.status)
+        && data.sourceChannel is string && isValidComplaintChannel(data.sourceChannel)
+        && data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 160
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 1000
+        && (!data.keys().hasAny(['picUid']) || data.picUid == '' || isValidId(data.picUid))
+        && (!data.keys().hasAny(['picName']) || (data.picName is string && data.picName.size() <= 80))
+        && (!data.keys().hasAny(['nextFollowUpDate']) || data.nextFollowUpDate == '' || (data.nextFollowUpDate is string && data.nextFollowUpDate.size() == 10 && data.nextFollowUpDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+        && (!data.keys().hasAny(['lastFollowUpNote']) || (data.lastFollowUpNote is string && data.lastFollowUpNote.size() <= 400))
+        && (!data.keys().hasAny(['lastFollowUpAt']) || data.lastFollowUpAt is timestamp)
+        && data.followUpCount is number && data.followUpCount >= 0 && data.followUpCount <= 1000
+        && (!data.keys().hasAny(['resolutionNote']) || (data.resolutionNote is string && data.resolutionNote.size() <= 500))
+        && data.createdById is string && isValidId(data.createdById)
+        && data.createdByName is string && data.createdByName.size() >= 2 && data.createdByName.size() <= 80
+        && (!data.keys().hasAny(['updatedById']) || isValidId(data.updatedById))
+        && (!data.keys().hasAny(['resolvedAt']) || data.resolvedAt is timestamp)
+        && (!(data.status in ['resolved', 'closed']) || (data.keys().hasAll(['resolvedAt']) && data.resolvedAt is timestamp))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidComplaintFollowUp(data) {
+      return data.keys().hasAll(['action', 'note', 'actorId', 'actorName', 'actorRole', 'timestamp'])
+        && data.keys().hasOnly([
+          'action', 'channel', 'fromStatus', 'toStatus', 'note',
+          'nextFollowUpDate', 'actorId', 'actorName', 'actorRole', 'timestamp'
+        ])
+        && data.action in ['created', 'follow_up', 'status_changed', 'escalated', 'resolved', 'reopened']
+        && (!data.keys().hasAny(['channel']) || data.channel in ['whatsapp', 'telepon', 'internal', 'pusat'])
+        && (!data.keys().hasAny(['fromStatus']) || isValidComplaintStatus(data.fromStatus))
+        && (!data.keys().hasAny(['toStatus']) || isValidComplaintStatus(data.toStatus))
+        && data.note is string && data.note.size() >= 3 && data.note.size() <= 600
+        && (!data.keys().hasAny(['nextFollowUpDate']) || data.nextFollowUpDate == '' || (data.nextFollowUpDate is string && data.nextFollowUpDate.size() == 10 && data.nextFollowUpDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+        && data.actorId is string && isValidId(data.actorId)
+        && data.actorName is string && data.actorName.size() >= 2 && data.actorName.size() <= 80
+        && data.actorRole is string && isValidRole(data.actorRole)
+        && data.timestamp is timestamp;
+    }
+
     // --- Collection Rules ---
     match /staff_accounts/{accountId} {
       allow get: if isVerified() && isValidId(accountId) && (isDispatcherOrManager() || (existing().email is string && existing().email.lower() == request.auth.token.email.lower()));
@@ -701,6 +775,67 @@ service cloud.firestore {
           )
         );
       allow delete: if isVerified() && isValidId(customerId) && isCustomerDirectoryManager();
+    }
+
+    match /complaints/{complaintId} {
+      allow get: if isVerified() && isValidId(complaintId) && isDispatcher();
+      allow list: if isVerified() && isDispatcher();
+      allow create: if isVerified() && isValidId(complaintId) && isValidComplaint(incoming())
+        && isDispatcher()
+        && incoming().createdById == request.auth.uid
+        && (!incoming().keys().hasAny(['updatedById']) || incoming().updatedById == request.auth.uid)
+        && incoming().status == 'open'
+        && incoming().followUpCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(complaintId) && isValidComplaint(incoming())
+        && incoming().ticketCode == existing().ticketCode
+        && incoming().createdById == existing().createdById
+        && incoming().createdByName == existing().createdByName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (!incoming().keys().hasAny(['updatedById']) || incoming().updatedById == request.auth.uid)
+        && (existing().status != 'closed' || isOperationalManager())
+        && (existing().status != 'resolved' || incoming().status in ['resolved', 'closed'] || isOperationalManager())
+        && (
+          (
+            isOperationalManager()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'awbNumber', 'relatedPickupCode', 'customerName', 'customerPhone',
+              'category', 'priority', 'status', 'sourceChannel', 'summary', 'description',
+              'picUid', 'picName', 'nextFollowUpDate', 'lastFollowUpNote', 'lastFollowUpAt',
+              'followUpCount', 'resolutionNote', 'resolvedAt', 'updatedById', 'updatedAt'
+            ])
+          ) ||
+          (
+            isDispatcher()
+            && incoming().followUpCount >= existing().followUpCount
+            && incoming().followUpCount <= existing().followUpCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'priority', 'awbNumber', 'relatedPickupCode',
+              'picUid', 'picName', 'nextFollowUpDate', 'lastFollowUpNote', 'lastFollowUpAt',
+              'followUpCount', 'resolutionNote', 'resolvedAt', 'updatedById', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerified() && isValidId(complaintId) && isSuperadmin();
+
+      match /followups/{followupId} {
+        allow get: if isVerified() && isValidId(complaintId) && isValidId(followupId)
+          && isDispatcher()
+          && exists(/databases/$(database)/documents/complaints/$(complaintId));
+        allow list: if isVerified() && isValidId(complaintId)
+          && isDispatcher()
+          && exists(/databases/$(database)/documents/complaints/$(complaintId));
+        allow create: if isVerified() && isValidId(complaintId) && isValidId(followupId)
+          && isValidComplaintFollowUp(incoming())
+          && isDispatcher()
+          && existsAfter(/databases/$(database)/documents/complaints/$(complaintId))
+          && incoming().actorId == request.auth.uid
+          && incoming().actorRole == currentUserRole()
+          && incoming().timestamp == request.time;
+        allow update, delete: if false;
+      }
     }
   }
 }

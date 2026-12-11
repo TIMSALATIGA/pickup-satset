@@ -18,6 +18,15 @@ import {
 import { OperationType, db, handleFirestoreError } from '../firebase';
 import {
   BOOTSTRAPPED_SUPERADMIN_EMAIL,
+  COMPLAINT_STATUS_META,
+  ComplaintCategory,
+  ComplaintChannel,
+  ComplaintFollowUp,
+  ComplaintFollowUpAction,
+  ComplaintFollowUpChannel,
+  ComplaintPriority,
+  ComplaintStatus,
+  ComplaintTicket,
   CourierLocation,
   FIELD_LIMITS,
   FIELD_PATTERNS,
@@ -34,8 +43,10 @@ import {
   StaffAccount,
   UserProfile,
   UserRole,
+  canDeleteComplaints,
   canManageCustomerDirectory,
   canMergeCustomerDuplicates,
+  canReopenClosedComplaints,
   canReopenFailedPickups,
 } from '../types';
 
@@ -61,6 +72,15 @@ export function generateTicketCode(): string {
   ).padStart(2, '0')}`;
   const seq = String(Math.floor(100 + Math.random() * 900));
   return `SLG-${ymd}-${seq}`;
+}
+
+export function generateComplaintTicketCode(): string {
+  const now = new Date();
+  const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  const seq = String(Math.floor(100 + Math.random() * 900));
+  return `CMP-${ymd}-${seq}`;
 }
 
 export function makeSafeId(prefix: string): string {
@@ -199,6 +219,52 @@ export function mapSavedCustomer(id: string, data: Record<string, unknown>): Sav
       : undefined,
     createdAt: toDate(data.createdAt),
     updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export function mapComplaintTicket(id: string, data: Record<string, unknown>): ComplaintTicket {
+  return {
+    id,
+    ticketCode: String(data.ticketCode || ''),
+    awbNumber: data.awbNumber ? String(data.awbNumber) : undefined,
+    relatedPickupCode: data.relatedPickupCode ? String(data.relatedPickupCode) : undefined,
+    customerName: String(data.customerName || ''),
+    customerPhone: String(data.customerPhone || ''),
+    category: (data.category as ComplaintCategory) || 'lainnya',
+    priority: (data.priority as ComplaintPriority) || 'normal',
+    status: (data.status as ComplaintStatus) || 'open',
+    sourceChannel: (data.sourceChannel as ComplaintChannel) || 'whatsapp',
+    summary: String(data.summary || ''),
+    description: String(data.description || ''),
+    picUid: data.picUid ? String(data.picUid) : undefined,
+    picName: data.picName ? String(data.picName) : undefined,
+    nextFollowUpDate: data.nextFollowUpDate ? String(data.nextFollowUpDate) : undefined,
+    lastFollowUpNote: data.lastFollowUpNote ? String(data.lastFollowUpNote) : undefined,
+    lastFollowUpAt: toDate(data.lastFollowUpAt),
+    followUpCount: Number(data.followUpCount ?? 0),
+    resolutionNote: data.resolutionNote ? String(data.resolutionNote) : undefined,
+    createdById: String(data.createdById || ''),
+    createdByName: String(data.createdByName || ''),
+    updatedById: data.updatedById ? String(data.updatedById) : undefined,
+    resolvedAt: toDate(data.resolvedAt),
+    createdAt: toDate(data.createdAt),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export function mapComplaintFollowUp(id: string, data: Record<string, unknown>): ComplaintFollowUp {
+  return {
+    id,
+    action: (data.action as ComplaintFollowUpAction) || 'follow_up',
+    channel: data.channel ? (data.channel as ComplaintFollowUpChannel) : undefined,
+    fromStatus: data.fromStatus ? (data.fromStatus as ComplaintStatus) : undefined,
+    toStatus: data.toStatus ? (data.toStatus as ComplaintStatus) : undefined,
+    note: String(data.note || ''),
+    nextFollowUpDate: data.nextFollowUpDate ? String(data.nextFollowUpDate) : undefined,
+    actorId: String(data.actorId || ''),
+    actorName: String(data.actorName || ''),
+    actorRole: (data.actorRole as UserRole) || 'cs',
+    timestamp: toDate(data.timestamp),
   };
 }
 
@@ -1788,5 +1854,312 @@ export async function seedInitialSalatigaTeam(actor: UserProfile): Promise<numbe
     return count;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'staff_accounts');
+  }
+}
+
+export async function createComplaintTicket(
+  actor: UserProfile,
+  input: {
+    customerName: string;
+    customerPhone: string;
+    awbNumber?: string;
+    relatedPickupCode?: string;
+    category: ComplaintCategory;
+    priority: ComplaintPriority;
+    sourceChannel: ComplaintChannel;
+    summary: string;
+    description: string;
+    picUid?: string;
+    picName?: string;
+    nextFollowUpDate?: string;
+  }
+): Promise<{ complaintId: string; ticketCode: string }> {
+  const { effectiveRole, safeActorName } = await resolveFreshActorIdentity(actor);
+  if (
+    effectiveRole !== 'superadmin' &&
+    effectiveRole !== 'atasan' &&
+    effectiveRole !== 'admin' &&
+    effectiveRole !== 'cs'
+  ) {
+    throw new Error('Hanya peran kantor/CS yang dapat membuat tiket komplain.');
+  }
+
+  const customerName = input.customerName.trim().slice(0, FIELD_LIMITS.customerNameMax);
+  const customerPhone = input.customerPhone.trim().slice(0, FIELD_LIMITS.phoneMax);
+  const awbNumber = (input.awbNumber || '').trim().slice(0, FIELD_LIMITS.awbMax);
+  const relatedPickupCode = (input.relatedPickupCode || '').trim().slice(0, 32);
+  const summary = input.summary.trim().slice(0, FIELD_LIMITS.complaintSummaryMax);
+  const description = input.description.trim().slice(0, FIELD_LIMITS.complaintDescMax);
+  const picUid = (input.picUid || '').trim();
+  const picName = (input.picName || '').trim().slice(0, FIELD_LIMITS.displayNameMax);
+  const nextFollowUpDate = (input.nextFollowUpDate || '').trim();
+
+  if (customerName.length < 2) throw new Error('Nama pelanggan minimal 2 karakter.');
+  if (!FIELD_PATTERNS.phone.test(customerPhone)) {
+    throw new Error('Nomor HP / WhatsApp pelanggan tidak valid (8–24 digit).');
+  }
+  if (summary.length < 3) throw new Error('Judul / ringkasan keluhan minimal 3 karakter.');
+  if (description.length < 5) throw new Error('Kronologi keluhan minimal 5 karakter.');
+  if (nextFollowUpDate && !FIELD_PATTERNS.dateKey.test(nextFollowUpDate)) {
+    throw new Error('Format tanggal target follow-up tidak valid.');
+  }
+  if (picUid && !/^[a-zA-Z0-9_-]{1,128}$/.test(picUid)) {
+    throw new Error('ID PIC penanganan tidak valid.');
+  }
+
+  const complaintId = makeSafeId('cmp');
+  const ticketCode = generateComplaintTicketCode();
+  const followupId = makeSafeId('fu');
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'complaints', complaintId), {
+    ticketCode,
+    ...(awbNumber ? { awbNumber } : {}),
+    ...(relatedPickupCode ? { relatedPickupCode } : {}),
+    customerName,
+    customerPhone,
+    category: input.category,
+    priority: input.priority,
+    status: 'open' as ComplaintStatus,
+    sourceChannel: input.sourceChannel,
+    summary,
+    description,
+    ...(picUid ? { picUid, picName: picName || safeActorName } : {}),
+    ...(nextFollowUpDate ? { nextFollowUpDate } : {}),
+    followUpCount: 0,
+    createdById: actor.uid,
+    createdByName: safeActorName,
+    updatedById: actor.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  const initialNote = `Tiket komplain dibuat oleh ${safeActorName}${
+    awbNumber ? ` untuk resi ${awbNumber}` : ''
+  }${picName ? ` dan ditugaskan ke ${picName}` : ''}.`.slice(0, FIELD_LIMITS.complaintFollowUpMax);
+
+  batch.set(doc(db, 'complaints', complaintId, 'followups', followupId), {
+    action: 'created' as ComplaintFollowUpAction,
+    channel: 'internal' as ComplaintFollowUpChannel,
+    toStatus: 'open' as ComplaintStatus,
+    note: initialNote,
+    ...(nextFollowUpDate ? { nextFollowUpDate } : {}),
+    actorId: actor.uid,
+    actorName: safeActorName,
+    actorRole: effectiveRole,
+    timestamp: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `complaints/${complaintId}`);
+  }
+
+  return { complaintId, ticketCode };
+}
+
+export async function addComplaintFollowUp(
+  actor: UserProfile,
+  complaint: ComplaintTicket,
+  payload: {
+    status: ComplaintStatus;
+    priority: ComplaintPriority;
+    channel: ComplaintFollowUpChannel;
+    note: string;
+    nextFollowUpDate?: string;
+    picUid?: string;
+    picName?: string;
+    awbNumber?: string;
+    relatedPickupCode?: string;
+    resolutionNote?: string;
+  }
+): Promise<void> {
+  const { effectiveRole, safeActorName } = await resolveFreshActorIdentity(actor);
+  if (
+    effectiveRole !== 'superadmin' &&
+    effectiveRole !== 'atasan' &&
+    effectiveRole !== 'admin' &&
+    effectiveRole !== 'cs'
+  ) {
+    throw new Error('Hanya peran kantor/CS yang dapat mencatat follow-up komplain.');
+  }
+
+  if (complaint.status === 'closed' && !canReopenClosedComplaints(effectiveRole)) {
+    throw new Error(
+      'Tiket sudah ditutup. Hubungi Branch Head, Hub & Traffic Admin, atau Control Tower Lead untuk membuka ulang.'
+    );
+  }
+  if (
+    complaint.status === 'resolved' &&
+    payload.status !== 'resolved' &&
+    payload.status !== 'closed' &&
+    !canReopenClosedComplaints(effectiveRole)
+  ) {
+    throw new Error(
+      'Hanya atasan/admin/superadmin yang dapat membuka ulang tiket berstatus Selesai.'
+    );
+  }
+
+  const note = payload.note.trim().slice(0, FIELD_LIMITS.complaintFollowUpMax);
+  if (note.length < 3) {
+    throw new Error('Catatan follow-up minimal 3 karakter.');
+  }
+
+  const nextFollowUpDate = (payload.nextFollowUpDate || '').trim();
+  if (nextFollowUpDate && !FIELD_PATTERNS.dateKey.test(nextFollowUpDate)) {
+    throw new Error('Format tanggal follow-up berikutnya tidak valid.');
+  }
+
+  const picUid = (payload.picUid || '').trim();
+  const picName = (payload.picName || '').trim().slice(0, FIELD_LIMITS.displayNameMax);
+  if (picUid && !/^[a-zA-Z0-9_-]{1,128}$/.test(picUid)) {
+    throw new Error('ID PIC penanganan tidak valid.');
+  }
+
+  const isTerminalTarget = payload.status === 'resolved' || payload.status === 'closed';
+  const cleanResolution = (payload.resolutionNote || complaint.resolutionNote || note)
+    .trim()
+    .slice(0, FIELD_LIMITS.complaintResolutionMax);
+
+  if (isTerminalTarget && cleanResolution.length < 3) {
+    throw new Error('Ringkasan solusi / penyelesaian wajib diisi minimal 3 karakter.');
+  }
+
+  const awbNumber = (payload.awbNumber ?? complaint.awbNumber ?? '').trim().slice(0, FIELD_LIMITS.awbMax);
+  const relatedPickupCode = (payload.relatedPickupCode ?? complaint.relatedPickupCode ?? '')
+    .trim()
+    .slice(0, 32);
+
+  let action: ComplaintFollowUpAction = 'follow_up';
+  if (isTerminalTarget && complaint.status !== 'resolved' && complaint.status !== 'closed') {
+    action = 'resolved';
+  } else if (payload.status === 'escalated' && complaint.status !== 'escalated') {
+    action = 'escalated';
+  } else if (
+    (complaint.status === 'resolved' || complaint.status === 'closed') &&
+    !isTerminalTarget
+  ) {
+    action = 'reopened';
+  }
+
+  const followupId = makeSafeId('fu');
+  const nextFollowUpCount = Math.min(1000, Math.max(0, Number(complaint.followUpCount || 0)) + 1);
+  const effectiveNextDate = isTerminalTarget ? '' : nextFollowUpDate;
+
+  const updatePayload: Record<string, unknown> = {
+    status: payload.status,
+    priority: payload.priority,
+    awbNumber,
+    relatedPickupCode,
+    picUid,
+    picName: picUid ? picName || safeActorName : '',
+    nextFollowUpDate: effectiveNextDate,
+    lastFollowUpNote: note.slice(0, FIELD_LIMITS.complaintLastFollowUpMax),
+    lastFollowUpAt: serverTimestamp(),
+    followUpCount: nextFollowUpCount,
+    updatedById: actor.uid,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (isTerminalTarget) {
+    updatePayload.resolutionNote = cleanResolution;
+    updatePayload.resolvedAt = serverTimestamp();
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'complaints', complaint.id), updatePayload);
+  batch.set(doc(db, 'complaints', complaint.id, 'followups', followupId), {
+    action,
+    channel: payload.channel,
+    fromStatus: complaint.status,
+    toStatus: payload.status,
+    note,
+    ...(effectiveNextDate ? { nextFollowUpDate: effectiveNextDate } : {}),
+    actorId: actor.uid,
+    actorName: safeActorName,
+    actorRole: effectiveRole,
+    timestamp: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `complaints/${complaint.id}`);
+  }
+}
+
+export async function reopenComplaintTicket(
+  actor: UserProfile,
+  complaint: ComplaintTicket,
+  reason: string
+): Promise<void> {
+  const { effectiveRole, safeActorName } = await resolveFreshActorIdentity(actor);
+  if (!canReopenClosedComplaints(effectiveRole)) {
+    throw new Error(
+      'Hanya Control Tower Lead, Branch Head, atau Hub & Traffic Admin yang dapat membuka ulang tiket selesai/ditutup.'
+    );
+  }
+  if (complaint.status !== 'resolved' && complaint.status !== 'closed') {
+    throw new Error('Hanya tiket berstatus Selesai atau Ditutup yang perlu dibuka ulang.');
+  }
+
+  const cleanReason = reason.trim().slice(0, FIELD_LIMITS.complaintFollowUpMax);
+  if (cleanReason.length < 3) {
+    throw new Error('Alasan pembukaan ulang tiket wajib diisi minimal 3 karakter.');
+  }
+
+  const followupId = makeSafeId('fu');
+  const todayKey = getTodayDateKey();
+  const nextFollowUpCount = Math.min(1000, Math.max(0, Number(complaint.followUpCount || 0)) + 1);
+  const note = `Tiket dibuka ulang dari ${COMPLAINT_STATUS_META[complaint.status].label} oleh ${safeActorName}: ${cleanReason}`.slice(
+    0,
+    FIELD_LIMITS.complaintFollowUpMax
+  );
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'complaints', complaint.id), {
+    status: 'in_progress' as ComplaintStatus,
+    nextFollowUpDate: todayKey,
+    lastFollowUpNote: note.slice(0, FIELD_LIMITS.complaintLastFollowUpMax),
+    lastFollowUpAt: serverTimestamp(),
+    followUpCount: nextFollowUpCount,
+    updatedById: actor.uid,
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'complaints', complaint.id, 'followups', followupId), {
+    action: 'reopened' as ComplaintFollowUpAction,
+    channel: 'internal' as ComplaintFollowUpChannel,
+    fromStatus: complaint.status,
+    toStatus: 'in_progress' as ComplaintStatus,
+    note,
+    nextFollowUpDate: todayKey,
+    actorId: actor.uid,
+    actorName: safeActorName,
+    actorRole: effectiveRole,
+    timestamp: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `complaints/${complaint.id}`);
+  }
+}
+
+export async function deleteComplaintTicket(
+  actor: UserProfile,
+  complaintId: string
+): Promise<void> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  if (!canDeleteComplaints(effectiveRole)) {
+    throw new Error('Hanya Control Tower Lead (Superadmin) yang dapat menghapus tiket komplain.');
+  }
+
+  try {
+    await deleteDoc(doc(db, 'complaints', complaintId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `complaints/${complaintId}`);
   }
 }

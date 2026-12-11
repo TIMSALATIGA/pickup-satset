@@ -570,6 +570,214 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ComplaintTicket": {
+      "title": "ComplaintTicket",
+      "description": "Customer service complaint & follow-up case ticket for JNE Salatiga operations.",
+      "type": "object",
+      "properties": {
+        "ticketCode": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^CMP-[0-9]{8}-[0-9]{3,4}$"
+        },
+        "awbNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "relatedPickupCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "customerPhone": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s]{8,24}$"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "paket_terlambat",
+            "paket_rusak",
+            "paket_hilang",
+            "salah_kirim",
+            "kurir_pickup",
+            "cod_masalah",
+            "lainnya"
+          ]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["normal", "high", "urgent"]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "in_progress",
+            "waiting_customer",
+            "escalated",
+            "resolved",
+            "closed"
+          ]
+        },
+        "sourceChannel": {
+          "type": "string",
+          "enum": ["whatsapp", "telepon", "walk_in", "sosmed", "internal"]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1000
+        },
+        "picUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "picName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "nextFollowUpDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "lastFollowUpNote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "lastFollowUpAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "followUpCount": {
+          "type": "number"
+        },
+        "resolutionNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdById": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "updatedById": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "resolvedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ticketCode",
+        "customerName",
+        "customerPhone",
+        "category",
+        "priority",
+        "status",
+        "sourceChannel",
+        "summary",
+        "description",
+        "followUpCount",
+        "createdById",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ComplaintFollowUp": {
+      "title": "ComplaintFollowUp",
+      "description": "Immutable follow-up chronology entry for a customer complaint ticket.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["created", "follow_up", "status_changed", "escalated", "resolved", "reopened"]
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["whatsapp", "telepon", "internal", "pusat"]
+        },
+        "fromStatus": {
+          "type": "string",
+          "enum": [
+            "open",
+            "in_progress",
+            "waiting_customer",
+            "escalated",
+            "resolved",
+            "closed"
+          ]
+        },
+        "toStatus": {
+          "type": "string",
+          "enum": [
+            "open",
+            "in_progress",
+            "waiting_customer",
+            "escalated",
+            "resolved",
+            "closed"
+          ]
+        },
+        "note": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 600
+        },
+        "nextFollowUpDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "actorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["superadmin", "atasan", "admin", "cs", "kurir", "driver"]
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["action", "note", "actorId", "actorName", "actorRole", "timestamp"]
     }
   },
   "firestore": {
@@ -604,6 +812,14 @@
     "/saved_customers/{customerId}": {
       "schema": { "$ref": "#/entities/SavedCustomer" },
       "description": "Recurring customer profiles and addresses auto-saved from pickup inputs for dispatcher autocomplete."
+    },
+    "/complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/ComplaintTicket" },
+      "description": "Customer service complaint tickets and follow-up schedules."
+    },
+    "/complaints/{complaintId}/followups/{followupId}": {
+      "schema": { "$ref": "#/entities/ComplaintFollowUp" },
+      "description": "Immutable follow-up chronology logs for complaint tickets."
     }
   }
 }

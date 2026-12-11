@@ -800,7 +800,7 @@ export const CustomerDirectoryWorkspace: React.FC<CustomerDirectoryWorkspaceProp
             </p>
             <p className="text-xs text-slate-500">
               {savedCustomers.length === 0
-                ? 'Setiap kali petugas membuat tiket di menu Pickup Dispatcher, data nama, no. WA, alamat, koordinat, dan catatan akan tersimpan otomatis di sini.'
+                ? 'Setiap kali petugas membuat tiket di menu Input Pickup, data nama, no. WA, alamat, koordinat, dan catatan akan tersimpan otomatis di sini.'
                 : 'Coba ubah kata kunci pencarian atau reset filter untuk melihat seluruh data.'}
             </p>
             {savedCustomers.length > 0 && hasActiveControls && (

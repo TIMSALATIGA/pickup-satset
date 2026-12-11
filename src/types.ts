@@ -147,6 +147,79 @@ export interface SavedCustomer {
   updatedAt: Date | null;
 }
 
+export type ComplaintCategory =
+  | 'paket_terlambat'
+  | 'paket_rusak'
+  | 'paket_hilang'
+  | 'salah_kirim'
+  | 'kurir_pickup'
+  | 'cod_masalah'
+  | 'lainnya';
+
+export type ComplaintPriority = 'normal' | 'high' | 'urgent';
+
+export type ComplaintStatus =
+  | 'open'
+  | 'in_progress'
+  | 'waiting_customer'
+  | 'escalated'
+  | 'resolved'
+  | 'closed';
+
+export type ComplaintChannel = 'whatsapp' | 'telepon' | 'walk_in' | 'sosmed' | 'internal';
+
+export type ComplaintFollowUpAction =
+  | 'created'
+  | 'follow_up'
+  | 'status_changed'
+  | 'escalated'
+  | 'resolved'
+  | 'reopened';
+
+export type ComplaintFollowUpChannel = 'whatsapp' | 'telepon' | 'internal' | 'pusat';
+
+export interface ComplaintTicket {
+  id: string;
+  ticketCode: string;
+  awbNumber?: string;
+  relatedPickupCode?: string;
+  customerName: string;
+  customerPhone: string;
+  category: ComplaintCategory;
+  priority: ComplaintPriority;
+  status: ComplaintStatus;
+  sourceChannel: ComplaintChannel;
+  summary: string;
+  description: string;
+  picUid?: string;
+  picName?: string;
+  nextFollowUpDate?: string;
+  lastFollowUpNote?: string;
+  lastFollowUpAt: Date | null;
+  followUpCount: number;
+  resolutionNote?: string;
+  createdById: string;
+  createdByName: string;
+  updatedById?: string;
+  resolvedAt: Date | null;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
+export interface ComplaintFollowUp {
+  id: string;
+  action: ComplaintFollowUpAction;
+  channel?: ComplaintFollowUpChannel;
+  fromStatus?: ComplaintStatus;
+  toStatus?: ComplaintStatus;
+  note: string;
+  nextFollowUpDate?: string;
+  actorId: string;
+  actorName: string;
+  actorRole: UserRole;
+  timestamp: Date | null;
+}
+
 export const FIELD_LIMITS = {
   emailMax: 160,
   displayNameMax: 80,
@@ -160,6 +233,12 @@ export const FIELD_LIMITS = {
   proofNoteMax: 400,
   failureReasonMax: 200,
   areaMismatchNoteMax: 200,
+  awbMax: 40,
+  complaintSummaryMax: 160,
+  complaintDescMax: 1000,
+  complaintFollowUpMax: 600,
+  complaintLastFollowUpMax: 400,
+  complaintResolutionMax: 500,
 } as const;
 
 export const FIELD_PATTERNS = {
@@ -167,6 +246,7 @@ export const FIELD_PATTERNS = {
   username: /^[a-z0-9._-]{3,32}$/,
   phone: /^[0-9+\-\s]{8,24}$/,
   ticketCode: /^SLG-[0-9]{8}-[0-9]{3,4}$/,
+  complaintTicketCode: /^CMP-[0-9]{8}-[0-9]{3,4}$/,
   dateKey: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
 } as const;
 
@@ -196,6 +276,14 @@ export function canManageCustomerDirectory(role: UserRole): boolean {
 }
 
 export function canMergeCustomerDuplicates(role: UserRole): boolean {
+  return role === 'superadmin';
+}
+
+export function canReopenClosedComplaints(role: UserRole): boolean {
+  return role === 'superadmin' || role === 'atasan' || role === 'admin';
+}
+
+export function canDeleteComplaints(role: UserRole): boolean {
   return role === 'superadmin';
 }
 
@@ -324,4 +412,66 @@ export const FAILURE_REASONS = [
   'Pengirim Membatalkan Pickup',
   'Pelanggan Tidak Dapat Dihubungi',
   'Muatan Melebihi Kapasitas',
+] as const;
+
+export const COMPLAINT_CATEGORY_LABELS: Record<ComplaintCategory, string> = {
+  paket_terlambat: 'Paket Terlambat / Over SLA',
+  paket_rusak: 'Paket Rusak / Kemasan Sobek',
+  paket_hilang: 'Paket Hilang / Belum Ditemukan',
+  salah_kirim: 'Salah Alamat / Salah Kurir',
+  kurir_pickup: 'Kendala Pickup / Pelayanan Kurir',
+  cod_masalah: 'Selisih / Kendala COD',
+  lainnya: 'Keluhan Umum Lainnya',
+};
+
+export const COMPLAINT_PRIORITY_META: Record<
+  ComplaintPriority,
+  { label: string; textClass: string }
+> = {
+  normal: { label: 'Normal', textClass: 'text-slate-600' },
+  high: { label: 'Prioritas Tinggi', textClass: 'text-amber-700' },
+  urgent: { label: 'Urgent / Kritis', textClass: 'text-[#C83232]' },
+};
+
+export const COMPLAINT_STATUS_META: Record<
+  ComplaintStatus,
+  { label: string; textClass: string }
+> = {
+  open: { label: 'Tiket Baru', textClass: 'text-blue-700' },
+  in_progress: { label: 'Diproses / Cek Tim', textClass: 'text-[#0F3D4C]' },
+  waiting_customer: { label: 'Menunggu Info Pelanggan', textClass: 'text-amber-700' },
+  escalated: { label: 'Eskalasi Hub / Pusat', textClass: 'text-[#C83232]' },
+  resolved: { label: 'Selesai (Perlu Konfirmasi)', textClass: 'text-emerald-700' },
+  closed: { label: 'Ditutup', textClass: 'text-slate-500' },
+};
+
+export const COMPLAINT_CHANNEL_LABELS: Record<ComplaintChannel, string> = {
+  whatsapp: 'WhatsApp CS',
+  telepon: 'Telepon Cabang',
+  walk_in: 'Walk-in / Agen',
+  sosmed: 'Media Sosial / DM',
+  internal: 'Temuan Internal',
+};
+
+export const FOLLOWUP_CHANNEL_LABELS: Record<ComplaintFollowUpChannel, string> = {
+  whatsapp: 'WhatsApp ke Pelanggan',
+  telepon: 'Telepon ke Pelanggan',
+  internal: 'Koordinasi Tim / Kurir Internal',
+  pusat: 'Eskalasi JNE Pusat / Hub',
+};
+
+export const FOLLOWUP_ACTION_LABELS: Record<ComplaintFollowUpAction, string> = {
+  created: 'Tiket Dibuat',
+  follow_up: 'Follow Up',
+  status_changed: 'Perubahan Status',
+  escalated: 'Eskalasi',
+  resolved: 'Penyelesaian',
+  reopened: 'Dibuka Ulang',
+};
+
+export const FOLLOWUP_QUICK_TEMPLATES = [
+  'Sudah menghubungi pelanggan via WA untuk meminta foto resi/paket & konfirmasi alamat.',
+  'Sudah dikoordinasikan dengan tim operasional/kurir area terkait untuk pengecekan lapangan.',
+  'Resi dieskalasikan ke tim tracing / hub tujuan, menunggu update status pengiriman.',
+  'Kendala sudah terselesaikan dan pelanggan mengonfirmasi menerima solusi dengan baik.',
 ] as const;

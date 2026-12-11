@@ -25,6 +25,7 @@ import {
   ListChecks,
   LogOut,
   Menu,
+  MessageSquareWarning,
   PackageCheck,
   PanelLeftClose,
   PanelLeftOpen,
@@ -37,6 +38,7 @@ import {
 import { AdminMonitorWorkspace } from './components/AdminMonitorWorkspace';
 import { AtasanDashboard } from './components/AtasanDashboard';
 import { CSWorkspace } from './components/CSWorkspace';
+import { ComplaintsWorkspace } from './components/ComplaintsWorkspace';
 import { CourierMobilePWA } from './components/CourierMobilePWA';
 import { CustomerDirectoryWorkspace } from './components/CustomerDirectoryWorkspace';
 import { EditPickupModal } from './components/EditPickupModal';
@@ -48,6 +50,7 @@ import { PickupListWorkspace } from './components/PickupListWorkspace';
 import { SuperadminWorkspace } from './components/SuperadminWorkspace';
 import { OperationType, auth, db, googleProvider, handleFirestoreError } from './firebase';
 import {
+  mapComplaintTicket,
   mapCourierLocation,
   mapNotification,
   mapPickup,
@@ -58,6 +61,7 @@ import {
   resolveOrCreateUserProfile,
 } from './services/firestoreService';
 import {
+  ComplaintTicket,
   CourierLocation,
   NotificationItem,
   PickupRequest,
@@ -73,11 +77,20 @@ import {
   usernameToDispatcherEmail,
 } from './types';
 
-type WorkspaceView = 'cs' | 'pickup_list' | 'customers' | 'kurir' | 'admin' | 'atasan' | 'superadmin';
+type WorkspaceView =
+  | 'cs'
+  | 'pickup_list'
+  | 'complaints'
+  | 'customers'
+  | 'kurir'
+  | 'admin'
+  | 'atasan'
+  | 'superadmin';
 
 const WORKSPACE_NAV: { id: WorkspaceView; label: string; icon: typeof ClipboardList }[] = [
-  { id: 'cs', label: 'Pickup Dispatcher', icon: ClipboardList },
+  { id: 'cs', label: 'Input Pickup', icon: ClipboardList },
   { id: 'pickup_list', label: 'Pickup List', icon: ListChecks },
+  { id: 'complaints', label: 'Tiket Komplain', icon: MessageSquareWarning },
   { id: 'customers', label: 'Buku Pelanggan', icon: BookUser },
   { id: 'kurir', label: 'Rider & Driver PWA', icon: Smartphone },
   { id: 'admin', label: 'Hub & Traffic Admin', icon: PackageCheck },
@@ -115,6 +128,7 @@ export default function App() {
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
   const [pickups, setPickups] = useState<PickupRequest[]>([]);
   const [savedCustomers, setSavedCustomers] = useState<SavedCustomer[]>([]);
+  const [complaints, setComplaints] = useState<ComplaintTicket[]>([]);
   const [courierLocations, setCourierLocations] = useState<CourierLocation[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
@@ -392,6 +406,26 @@ export default function App() {
       setSavedCustomers([]);
     }
 
+    // 6. Complaint Tickets (office roles only; kurir/driver isolated for PII)
+    if (!isFieldAgent) {
+      const qComplaints = query(
+        collection(db, 'complaints'),
+        orderBy('updatedAt', 'desc'),
+        limit(200)
+      );
+      unsubs.push(
+        onSnapshot(
+          qComplaints,
+          (snap) => {
+            setComplaints(snap.docs.map((d) => mapComplaintTicket(d.id, d.data())));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'complaints')
+        )
+      );
+    } else {
+      setComplaints([]);
+    }
+
     return () => {
       unsubs.forEach((u) => u());
     };
@@ -444,7 +478,12 @@ export default function App() {
     if (role === 'superadmin') return WORKSPACE_NAV;
     if (role === 'admin') {
       return WORKSPACE_NAV.filter(
-        (v) => v.id === 'admin' || v.id === 'cs' || v.id === 'pickup_list' || v.id === 'kurir'
+        (v) =>
+          v.id === 'admin' ||
+          v.id === 'cs' ||
+          v.id === 'pickup_list' ||
+          v.id === 'complaints' ||
+          v.id === 'kurir'
       );
     }
     if (role === 'atasan') {
@@ -453,11 +492,14 @@ export default function App() {
           v.id === 'atasan' ||
           v.id === 'cs' ||
           v.id === 'pickup_list' ||
+          v.id === 'complaints' ||
           v.id === 'customers'
       );
     }
     if (role === 'cs') {
-      return WORKSPACE_NAV.filter((v) => v.id === 'cs' || v.id === 'pickup_list');
+      return WORKSPACE_NAV.filter(
+        (v) => v.id === 'cs' || v.id === 'pickup_list' || v.id === 'complaints'
+      );
     }
     return WORKSPACE_NAV.filter((v) => v.id === 'kurir');
   }, [profile]);
@@ -1056,6 +1098,16 @@ export default function App() {
                   onOpenCreateOrder={() => setActiveView('cs')}
                 />
               )}
+
+            {activeView === 'complaints' && canManagePickups && (
+              <ComplaintsWorkspace
+                currentUser={profile}
+                complaints={complaints}
+                staffAccounts={staffAccounts}
+                savedCustomers={savedCustomers}
+                onNotify={showToast}
+              />
+            )}
 
             {activeView === 'customers' && canManageCustomerDirectory(profile.role) && (
               <CustomerDirectoryWorkspace
