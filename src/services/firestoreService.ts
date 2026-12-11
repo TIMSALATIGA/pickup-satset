@@ -35,6 +35,7 @@ import {
   UserProfile,
   UserRole,
   canManageCustomerDirectory,
+  canMergeCustomerDuplicates,
   canReopenFailedPickups,
 } from '../types';
 
@@ -193,6 +194,9 @@ export function mapSavedCustomer(id: string, data: Record<string, unknown>): Sav
     lastPickupAt: toDate(data.lastPickupAt),
     createdById: String(data.createdById || ''),
     lastUsedById: data.lastUsedById ? String(data.lastUsedById) : undefined,
+    ignoredDuplicateIds: Array.isArray(data.ignoredDuplicateIds)
+      ? data.ignoredDuplicateIds.filter((v): v is string => typeof v === 'string' && v.length > 0)
+      : undefined,
     createdAt: toDate(data.createdAt),
     updatedAt: toDate(data.updatedAt),
   };
@@ -749,6 +753,240 @@ export async function deleteSavedCustomer(
     await deleteDoc(doc(db, 'saved_customers', customerId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `saved_customers/${customerId}`);
+  }
+}
+
+export async function mergeSavedCustomers(
+  actor: UserProfile,
+  primaryCustomerId: string,
+  duplicateCustomerIds: string[],
+  options: {
+    adoptPinnedCoords?: boolean;
+    mergeNotes?: boolean;
+  } = {}
+): Promise<{ mergedCount: number; newUsageCount: number }> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  if (!canMergeCustomerDuplicates(effectiveRole)) {
+    throw new Error(
+      'Hanya Control Tower Lead (Superadmin) yang dapat menggabungkan dan menghapus data pelanggan duplikat.'
+    );
+  }
+
+  const uniqueDuplicateIds = Array.from(
+    new Set(
+      duplicateCustomerIds
+        .map((id) => id.trim())
+        .filter((id) => id.length > 0 && id !== primaryCustomerId)
+    )
+  ).slice(0, 20);
+
+  if (uniqueDuplicateIds.length === 0) {
+    throw new Error('Pilih minimal 1 data duplikat untuk digabungkan dan dihapus.');
+  }
+
+  const primaryRef = doc(db, 'saved_customers', primaryCustomerId);
+  const dupRefs = uniqueDuplicateIds.map((id) => doc(db, 'saved_customers', id));
+
+  const [primarySnap, ...dupSnaps] = await Promise.all([
+    getDoc(primaryRef),
+    ...dupRefs.map((refItem) => getDoc(refItem)),
+  ]);
+
+  if (!primarySnap.exists()) {
+    throw new Error('Data pelanggan utama tidak ditemukan atau sudah dihapus.');
+  }
+
+  const existingDupSnaps = dupSnaps.filter((snap) => snap.exists());
+  if (existingDupSnaps.length === 0) {
+    throw new Error('Data pelanggan duplikat yang dipilih sudah tidak tersedia.');
+  }
+
+  const primaryData = primarySnap.data() as Record<string, unknown>;
+  const primaryCount = Math.max(1, Number(primaryData.usageCount || 1));
+  const addedCount = existingDupSnaps.reduce(
+    (sum, snap) => sum + Math.max(1, Number(snap.data().usageCount || 1)),
+    0
+  );
+  const newUsageCount = Math.min(100000, primaryCount + addedCount);
+
+  const allSources: Record<string, unknown>[] = [
+    primaryData,
+    ...existingDupSnaps.map((s) => s.data() as Record<string, unknown>),
+  ];
+
+  // Keep the most recent pickup reference across primary and merged duplicates
+  let latestSource = primaryData;
+  let latestMs =
+    toDate(primaryData.lastPickupAt)?.getTime() ??
+    toDate(primaryData.updatedAt)?.getTime() ??
+    0;
+
+  for (const src of allSources) {
+    const ms =
+      toDate(src.lastPickupAt)?.getTime() ??
+      toDate(src.updatedAt)?.getTime() ??
+      0;
+    if (ms > latestMs) {
+      latestMs = ms;
+      latestSource = src;
+    }
+  }
+
+  let nextLat = Math.max(
+    -90,
+    Math.min(90, Number(primaryData.lat ?? SALATIGA_CENTER_COORDS.lat))
+  );
+  let nextLng = Math.max(
+    -180,
+    Math.min(180, Number(primaryData.lng ?? SALATIGA_CENTER_COORDS.lng))
+  );
+
+  const primaryIsDefaultCoords =
+    Math.abs(nextLat - SALATIGA_CENTER_COORDS.lat) < 0.0001 &&
+    Math.abs(nextLng - SALATIGA_CENTER_COORDS.lng) < 0.0001;
+
+  if (options.adoptPinnedCoords !== false && primaryIsDefaultCoords) {
+    for (const snap of existingDupSnaps) {
+      const d = snap.data() as Record<string, unknown>;
+      const dLat = Number(d.lat ?? SALATIGA_CENTER_COORDS.lat);
+      const dLng = Number(d.lng ?? SALATIGA_CENTER_COORDS.lng);
+      const isDefault =
+        Math.abs(dLat - SALATIGA_CENTER_COORDS.lat) < 0.0001 &&
+        Math.abs(dLng - SALATIGA_CENTER_COORDS.lng) < 0.0001;
+      if (!isDefault && Number.isFinite(dLat) && Number.isFinite(dLng)) {
+        nextLat = Math.max(-90, Math.min(90, dLat));
+        nextLng = Math.max(-180, Math.min(180, dLng));
+        break;
+      }
+    }
+  }
+
+  let nextNotes = String(primaryData.notes || '').trim();
+  if (options.mergeNotes !== false) {
+    const noteParts: string[] = [];
+    const seenLower = new Set<string>();
+    for (const src of allSources) {
+      const n = String(src.notes || '').trim();
+      if (n && !seenLower.has(n.toLowerCase())) {
+        seenLower.add(n.toLowerCase());
+        noteParts.push(n);
+      }
+    }
+    if (noteParts.length > 0) {
+      nextNotes = noteParts.join(' · ').slice(0, FIELD_LIMITS.notesMax);
+    }
+  }
+
+  const updatePayload: Record<string, unknown> = {
+    lat: nextLat,
+    lng: nextLng,
+    usageCount: newUsageCount,
+    lastUsedById: actor.uid,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (nextNotes) {
+    updatePayload.notes = nextNotes;
+  }
+
+  const latestPickupId = String(latestSource.lastPickupId || '').trim();
+  if (/^[a-zA-Z0-9_-]{1,128}$/.test(latestPickupId)) {
+    updatePayload.lastPickupId = latestPickupId;
+  }
+
+  const latestTicketCode = String(latestSource.lastTicketCode || '').trim();
+  if (FIELD_PATTERNS.ticketCode.test(latestTicketCode)) {
+    updatePayload.lastTicketCode = latestTicketCode;
+  }
+
+  if (latestSource.lastPickupAt instanceof Timestamp) {
+    updatePayload.lastPickupAt = latestSource.lastPickupAt;
+  }
+
+  const deletedSet = new Set(existingDupSnaps.map((s) => s.id));
+  if (Array.isArray(primaryData.ignoredDuplicateIds)) {
+    const cleanedIgnored = primaryData.ignoredDuplicateIds
+      .filter((id): id is string => typeof id === 'string' && id.length > 0 && !deletedSet.has(id))
+      .slice(0, 50);
+    updatePayload.ignoredDuplicateIds = cleanedIgnored;
+  }
+
+  const batch = writeBatch(db);
+  batch.update(primaryRef, updatePayload);
+  for (const dupSnap of existingDupSnaps) {
+    batch.delete(dupSnap.ref);
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `saved_customers/${primaryCustomerId}`);
+  }
+
+  return {
+    mergedCount: existingDupSnaps.length,
+    newUsageCount,
+  };
+}
+
+export async function setCustomerDuplicateIgnored(
+  actor: UserProfile,
+  customerIdA: string,
+  customerIdB: string,
+  ignore: boolean
+): Promise<void> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  if (!canMergeCustomerDuplicates(effectiveRole)) {
+    throw new Error(
+      'Hanya Control Tower Lead (Superadmin) yang dapat menandai atau membatalkan pengecualian duplikat.'
+    );
+  }
+
+  if (!customerIdA || !customerIdB || customerIdA === customerIdB) {
+    throw new Error('Pasangan data pelanggan tidak valid.');
+  }
+
+  const refA = doc(db, 'saved_customers', customerIdA);
+  const refB = doc(db, 'saved_customers', customerIdB);
+  const [snapA, snapB] = await Promise.all([getDoc(refA), getDoc(refB)]);
+
+  if (!snapA.exists() || !snapB.exists()) {
+    throw new Error('Salah satu data pelanggan tidak ditemukan.');
+  }
+
+  const rawListA: unknown[] = Array.isArray(snapA.data().ignoredDuplicateIds)
+    ? snapA.data().ignoredDuplicateIds
+    : [];
+  const rawListB: unknown[] = Array.isArray(snapB.data().ignoredDuplicateIds)
+    ? snapB.data().ignoredDuplicateIds
+    : [];
+
+  const listA = rawListA.filter((id): id is string => typeof id === 'string' && id.length > 0);
+  const listB = rawListB.filter((id): id is string => typeof id === 'string' && id.length > 0);
+
+  const nextA = ignore
+    ? Array.from(new Set([...listA, customerIdB])).slice(-50)
+    : listA.filter((id) => id !== customerIdB);
+  const nextB = ignore
+    ? Array.from(new Set([...listB, customerIdA])).slice(-50)
+    : listB.filter((id) => id !== customerIdA);
+
+  const batch = writeBatch(db);
+  batch.update(refA, {
+    ignoredDuplicateIds: nextA,
+    lastUsedById: actor.uid,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(refB, {
+    ignoredDuplicateIds: nextB,
+    lastUsedById: actor.uid,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `saved_customers/${customerIdA}`);
   }
 }
 

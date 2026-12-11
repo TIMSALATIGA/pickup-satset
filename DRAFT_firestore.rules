@@ -327,7 +327,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'customerName', 'customerPhone', 'address', 'lat', 'lng', 'notes',
           'usageCount', 'lastPickupId', 'lastTicketCode', 'lastPickupAt',
-          'createdById', 'lastUsedById', 'createdAt', 'updatedAt'
+          'createdById', 'lastUsedById', 'ignoredDuplicateIds', 'createdAt', 'updatedAt'
         ])
         && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
         && data.customerPhone is string && data.customerPhone.size() >= 8 && data.customerPhone.size() <= 24 && data.customerPhone.matches('^[0-9+\\-\\s]{8,24}$')
@@ -341,6 +341,11 @@ service cloud.firestore {
         && (!data.keys().hasAny(['lastPickupAt']) || data.lastPickupAt is timestamp)
         && data.createdById is string && isValidId(data.createdById)
         && (!data.keys().hasAny(['lastUsedById']) || isValidId(data.lastUsedById))
+        && (!data.keys().hasAny(['ignoredDuplicateIds']) || (
+          data.ignoredDuplicateIds is list
+          && data.ignoredDuplicateIds.size() <= 50
+          && (data.ignoredDuplicateIds.size() == 0 || isValidId(data.ignoredDuplicateIds[0]))
+        ))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -661,6 +666,19 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
+          (
+            isSuperadmin()
+            && incoming().customerName == existing().customerName
+            && incoming().customerPhone == existing().customerPhone
+            && incoming().address == existing().address
+            && incoming().usageCount >= existing().usageCount
+            && incoming().usageCount <= 100000
+            && (!incoming().keys().hasAny(['lastUsedById']) || incoming().lastUsedById == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lat', 'lng', 'notes', 'usageCount', 'lastUsedById',
+              'lastPickupId', 'lastTicketCode', 'lastPickupAt', 'ignoredDuplicateIds', 'updatedAt'
+            ])
+          ) ||
           (
             isCustomerDirectoryManager()
             && incoming().usageCount == existing().usageCount

@@ -546,6 +546,10 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "ignoredDuplicateIds": {
+          "type": "array",
+          "description": "List of saved customer document IDs explicitly marked as non-duplicates (ignored/skipped) by Superadmin."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

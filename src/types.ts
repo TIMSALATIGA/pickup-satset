@@ -142,6 +142,7 @@ export interface SavedCustomer {
   lastPickupAt: Date | null;
   createdById: string;
   lastUsedById?: string;
+  ignoredDuplicateIds?: string[];
   createdAt: Date | null;
   updatedAt: Date | null;
 }
@@ -192,6 +193,10 @@ export function canReopenFailedPickups(role: UserRole): boolean {
 
 export function canManageCustomerDirectory(role: UserRole): boolean {
   return role === 'superadmin' || role === 'atasan';
+}
+
+export function canMergeCustomerDuplicates(role: UserRole): boolean {
+  return role === 'superadmin';
 }
 
 export function usernameToDispatcherEmail(username: string): string {
