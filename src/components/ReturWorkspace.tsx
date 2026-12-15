@@ -25,6 +25,7 @@ import {
   checkResiDuplicateInDb,
   checkResiDuplicatesBatchInDb,
   deleteReturItem,
+  getReturItemsByBatchId,
   getTodayDateKey,
   saveReturBatch,
   saveReturMasterOption,
@@ -85,6 +86,21 @@ interface BulkDuplicateAlertInfo {
   alasan: string;
   addedCount: number;
   items: BulkDuplicateItem[];
+}
+
+interface PrintReportSnapshot {
+  batchCode: string;
+  petugasName: string;
+  printDateFormatted: string;
+  isReprint: boolean;
+  rows: Array<{
+    key: string;
+    tanggalMasuk: string;
+    seller: string;
+    resi: string;
+    remark: string;
+    alasan: string;
+  }>;
 }
 
 function parseBulkResiTokens(rawText: string): string[] {
@@ -289,6 +305,14 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
   const [confirmClearDraftOpen, setConfirmClearDraftOpen] = useState(false);
   const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
   const [savingBatch, setSavingBatch] = useState(false);
+
+  const [lastSavedSnapshot, setLastSavedSnapshot] = useState<PrintReportSnapshot | null>(null);
+  const [reprintPreviewSnapshot, setReprintPreviewSnapshot] =
+    useState<PrintReportSnapshot | null>(null);
+  const [activePrintSnapshot, setActivePrintSnapshot] = useState<PrintReportSnapshot | null>(
+    null
+  );
+  const [printRequestNonce, setPrintRequestNonce] = useState(0);
 
   const resiInputRef = useRef<HTMLInputElement | null>(null);
   const bulkPasteTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -960,6 +984,31 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     });
   };
 
+  // Trigger window.print() reliably right after activePrintSnapshot commits to DOM
+  useEffect(() => {
+    if (printRequestNonce === 0 || !activePrintSnapshot) return;
+    document.body.classList.add('printing-retur-report');
+    const cleanup = () => {
+      document.body.classList.remove('printing-retur-report');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+
+    const raf = window.requestAnimationFrame(() => {
+      window.print();
+      window.setTimeout(cleanup, 1500);
+    });
+
+    return () => {
+      window.cancelAnimationFrame(raf);
+    };
+  }, [printRequestNonce, activePrintSnapshot]);
+
+  const triggerSnapshotPrint = (snapshot: PrintReportSnapshot) => {
+    setActivePrintSnapshot(snapshot);
+    setPrintRequestNonce((n) => n + 1);
+  };
+
   const handleOpenPrintPreview = () => {
     setInputError('');
     setInputSuccess('');
@@ -969,28 +1018,6 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       return;
     }
     setPrintPreviewOpen(true);
-  };
-
-  const handlePrintReport = () => {
-    setInputError('');
-    setInputSuccess('');
-    const err = validateAllRowsForAction();
-    if (err) {
-      setInputError(err);
-      return;
-    }
-
-    document.body.classList.add('printing-retur-report');
-    const cleanup = () => {
-      document.body.classList.remove('printing-retur-report');
-      window.removeEventListener('afterprint', cleanup);
-    };
-    window.addEventListener('afterprint', cleanup);
-
-    window.requestAnimationFrame(() => {
-      window.print();
-      window.setTimeout(cleanup, 1500);
-    });
   };
 
   const handleOpenSaveConfirm = () => {
@@ -1014,10 +1041,21 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       return;
     }
 
+    const petugasSnapshot = trimmedPetugas;
+    const printDateSnapshot = formatReturDateIndonesian(getTodayDateKey());
+    const rowsSnapshot = draftRows.map((r) => ({
+      key: r.localId,
+      tanggalMasuk: r.tanggalMasuk,
+      seller: r.seller,
+      resi: r.resi,
+      remark: r.remark,
+      alasan: r.alasan,
+    }));
+
     setSavingBatch(true);
     try {
       const result = await saveReturBatch(currentUser, {
-        petugasName: trimmedPetugas,
+        petugasName: petugasSnapshot,
         batchTanggal: tanggalMasuk.trim() || getTodayDateKey(),
         rows: draftRows.map((r) => ({
           tanggalMasuk: r.tanggalMasuk,
@@ -1028,14 +1066,28 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
         })),
       });
 
+      const savedSnapshot: PrintReportSnapshot = {
+        batchCode: result.batchId,
+        petugasName: petugasSnapshot,
+        printDateFormatted: printDateSnapshot,
+        isReprint: false,
+        rows: rowsSnapshot,
+      };
+
       // Reset table & clear Petugas Name after successful save
       setDraftRows([]);
       setPetugasName('');
       setResiInput('');
       setConfirmSaveOpen(false);
-      const msg = `${result.count} resi serah terima retur berhasil disimpan ke database (Batch ${result.batchId}).`;
+      setPrintPreviewOpen(false);
+      setLastSavedSnapshot(savedSnapshot);
+
+      const msg = `${result.count} resi serah terima retur berhasil disimpan dengan No. Laporan ${result.batchId}.`;
       setInputSuccess(msg);
       onNotify(msg);
+
+      // Immediately print the saved batch with its unique batch marker stamped
+      triggerSnapshotPrint(savedSnapshot);
     } catch (saveErr) {
       setConfirmSaveOpen(false);
       setInputError(
@@ -1052,6 +1104,8 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
   const [dbSearch, setDbSearch] = useState('');
   const [dbStartDate, setDbStartDate] = useState('');
   const [dbEndDate, setDbEndDate] = useState('');
+  const [dbViewMode, setDbViewMode] = useState<'items' | 'batches'>('items');
+  const [loadingReprintBatchId, setLoadingReprintBatchId] = useState<string | null>(null);
 
   const [editItem, setEditItem] = useState<ReturItem | null>(null);
   const [editTanggal, setEditTanggal] = useState('');
@@ -1074,6 +1128,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       if (!q) return true;
       const formattedDate = formatReturDateIndonesian(item.tanggalMasuk).toLowerCase();
       return (
+        item.batchId.toLowerCase().includes(q) ||
         item.resi.toLowerCase().includes(q) ||
         item.resiNorm.toLowerCase().includes(q) ||
         item.seller.toLowerCase().includes(q) ||
@@ -1086,6 +1141,87 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     });
   }, [returItems, dbSearch, dbStartDate, dbEndDate]);
 
+  const groupedDatabaseBatches = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        batchId: string;
+        petugasName: string;
+        savedByName: string;
+        savedAt: Date | null;
+        sellers: string[];
+        count: number;
+      }
+    >();
+    for (const item of filteredDatabaseItems) {
+      const key = item.batchId || `item_${item.id}`;
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, {
+          batchId: key,
+          petugasName: item.petugasName,
+          savedByName: item.savedByName,
+          savedAt: item.savedAt,
+          sellers: item.seller ? [item.seller] : [],
+          count: 1,
+        });
+      } else {
+        existing.count += 1;
+        if (item.seller && !existing.sellers.includes(item.seller)) {
+          existing.sellers.push(item.seller);
+        }
+        if (item.savedAt && (!existing.savedAt || item.savedAt > existing.savedAt)) {
+          existing.savedAt = item.savedAt;
+        }
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => (b.savedAt?.getTime() || 0) - (a.savedAt?.getTime() || 0)
+    );
+  }, [filteredDatabaseItems]);
+
+  const handleOpenReprintBatch = async (batchId: string) => {
+    const cleanId = batchId.trim();
+    if (!cleanId) return;
+    setDbActionError('');
+    setLoadingReprintBatchId(cleanId);
+    try {
+      let items = await getReturItemsByBatchId(cleanId);
+      if (items.length === 0) {
+        items = returItems.filter((item) => item.batchId === cleanId);
+      }
+      if (items.length === 0) {
+        setDbActionError(
+          `Tidak ditemukan data resi untuk No. Laporan "${cleanId}". Pastikan nomor penanda benar.`
+        );
+        return;
+      }
+      const first = items[0];
+      setReprintPreviewSnapshot({
+        batchCode: cleanId,
+        petugasName: first.petugasName || '-',
+        printDateFormatted: formatReturDateIndonesian(getTodayDateKey()),
+        isReprint: true,
+        rows: items.map((item) => ({
+          key: item.id,
+          tanggalMasuk: item.tanggalMasuk,
+          seller: item.seller,
+          resi: item.resi,
+          remark: item.remark,
+          alasan: item.alasan,
+        })),
+      });
+    } catch (err) {
+      setDbActionError(
+        err instanceof Error
+          ? err.message
+          : `Gagal memuat ulang laporan ${cleanId} untuk dicetak.`
+      );
+    } finally {
+      setLoadingReprintBatchId(null);
+    }
+  };
+
   const handleDownloadCsv = () => {
     if (filteredDatabaseItems.length === 0) return;
     const headers = [
@@ -1097,6 +1233,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       'Nama Petugas',
       'Disimpan Oleh',
       'Waktu Simpan',
+      'No. Laporan',
     ];
     const lines = [
       headers.map((h) => sanitizeCsvCell(h)).join(','),
@@ -1110,6 +1247,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
           item.petugasName,
           item.savedByName,
           formatDateTimeId(item.savedAt),
+          item.batchId,
         ]
           .map((cell) => sanitizeCsvCell(cell))
           .join(',')
@@ -1275,18 +1413,44 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
 
   const printTodayFormatted = formatReturDateIndonesian(getTodayDateKey());
 
-  const renderPrintSheetDocument = () => (
+  const draftPreviewSnapshot: PrintReportSnapshot = {
+    batchCode: '',
+    petugasName: trimmedPetugas || '-',
+    printDateFormatted: printTodayFormatted,
+    isReprint: false,
+    rows: draftRows.map((row) => ({
+      key: row.localId,
+      tanggalMasuk: row.tanggalMasuk,
+      seller: row.seller,
+      resi: row.resi,
+      remark: row.remark,
+      alasan: row.alasan,
+    })),
+  };
+
+  const renderPrintSheetDocument = (snapshot: PrintReportSnapshot) => (
     <>
       <div className="border-b-2 border-black pb-2 mb-3">
         <h1 className="text-base font-bold tracking-wide text-center uppercase text-black">
           LAPORAN SERAH TERIMA PENGEMBALIAN PAKET
         </h1>
-        <div className="mt-2 flex justify-between text-xs text-black">
-          <div>
-            <strong>Petugas:</strong> {trimmedPetugas || '-'}
+        <div className="mt-2 flex flex-wrap justify-between gap-2 text-xs text-black">
+          <div className="space-y-0.5">
+            <div>
+              <strong>No. Laporan:</strong>{' '}
+              <span className="font-mono font-bold">
+                {snapshot.batchCode || '(Dibuat otomatis saat Simpan & Cetak)'}
+              </span>
+              {snapshot.isReprint ? ' (Cetak Ulang)' : ''}
+            </div>
+            <div>
+              <strong>Petugas:</strong> {snapshot.petugasName || '-'}
+            </div>
           </div>
-          <div>
-            <strong>Tanggal cetak:</strong> {printTodayFormatted}
+          <div className="text-right">
+            <div>
+              <strong>Tanggal cetak:</strong> {snapshot.printDateFormatted}
+            </div>
           </div>
         </div>
       </div>
@@ -1303,8 +1467,8 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
           </tr>
         </thead>
         <tbody>
-          {draftRows.map((row, idx) => (
-            <tr key={row.localId}>
+          {snapshot.rows.map((row, idx) => (
+            <tr key={row.key}>
               <td className="border border-black px-2 py-1.5 text-center tabular-nums">
                 {idx + 1}
               </td>
@@ -1321,7 +1485,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       </table>
 
       <div className="mt-3 text-xs font-bold text-black tabular-nums">
-        Total paket: {draftRows.length} resi
+        Total paket: {snapshot.rows.length} resi
       </div>
 
       <div className="mt-10 grid grid-cols-2 gap-12 text-xs text-center text-black">
@@ -1409,10 +1573,30 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
             {inputSuccess && (
               <div
                 role="status"
-                className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900"
+                className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900"
               >
-                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                <span>{inputSuccess}</span>
+                <div className="flex items-start gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <div>{inputSuccess}</div>
+                    {lastSavedSnapshot && (
+                      <div className="text-[11px] text-emerald-800">
+                        Nomor penanda laporan:{' '}
+                        <strong className="font-mono">{lastSavedSnapshot.batchCode}</strong> — simpan atau catat nomor ini jika ingin mencetak ulang di tab Database.
+                      </div>
+                    )}
+                  </div>
+                </div>
+                {lastSavedSnapshot && (
+                  <button
+                    type="button"
+                    onClick={() => setReprintPreviewSnapshot(lastSavedSnapshot)}
+                    className="inline-flex items-center gap-1.5 self-start sm:self-center rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap shrink-0"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Cetak Ulang Laporan Ini
+                  </button>
+                )}
               </div>
             )}
 
@@ -1915,7 +2099,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     title={
                       draftRows.length === 0
                         ? 'Daftar sementara masih kosong'
-                        : 'Kosongkan semua resi di daftar sementara sebelum simpan/cetak'
+                        : 'Kosongkan semua resi di daftar sementara sebelum simpan & cetak'
                     }
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 py-2.5 text-xs font-bold text-[#C83232] hover:bg-red-50 disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                   >
@@ -1926,7 +2110,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     type="button"
                     disabled={Boolean(actionDisabledReason) || savingBatch}
                     onClick={handleOpenPrintPreview}
-                    title={actionDisabledReason || 'Lihat tampilan A4 sebelum mencetak'}
+                    title={actionDisabledReason || 'Lihat tampilan A4 sebelum simpan & cetak'}
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-[#0F3D4C] hover:bg-slate-50 disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                   >
                     <Eye className="w-4 h-4" />
@@ -1935,29 +2119,23 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                   <button
                     type="button"
                     disabled={Boolean(actionDisabledReason) || savingBatch}
-                    onClick={handlePrintReport}
-                    title={actionDisabledReason || 'Cetak berita acara serah terima A4'}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#0F3D4C] bg-white px-4 py-2.5 text-xs font-bold text-[#0F3D4C] hover:bg-slate-50 disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Printer className="w-4 h-4" />
-                    Cetak laporan
-                  </button>
-                  <button
-                    type="button"
-                    disabled={Boolean(actionDisabledReason) || savingBatch}
                     onClick={handleOpenSaveConfirm}
-                    title={actionDisabledReason || 'Simpan semua baris ke database Firestore'}
+                    title={
+                      actionDisabledReason ||
+                      'Simpan semua baris ke database sekaligus mencetak berita acara A4'
+                    }
                     className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#C83232] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#A82424] disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                   >
-                    <Save className="w-4 h-4" />
-                    {savingBatch ? 'Menyimpan...' : 'Simpan ke database'}
+                    <Printer className="w-4 h-4" />
+                    {savingBatch ? 'Menyimpan & Mencetak...' : 'Simpan & Cetak'}
                   </button>
                 </div>
               </div>
 
               {actionDisabledReason && (
                 <div className="px-4 sm:px-5 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
-                  Tombol Cetak laporan & Simpan ke database nonaktif: <strong className="text-slate-900">{actionDisabledReason}</strong>
+                  Tombol Preview Cetak &amp; Simpan &amp; Cetak nonaktif:{' '}
+                  <strong className="text-slate-900">{actionDisabledReason}</strong>
                 </div>
               )}
 
@@ -2085,7 +2263,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     htmlFor="retur-db-search"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    Cari Resi / Seller / Petugas / Tanggal / Remark
+                    Cari No. Laporan / Resi / Seller / Petugas / Tanggal / Remark
                   </label>
                   <div className="relative">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -2094,7 +2272,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                       type="text"
                       value={dbSearch}
                       onChange={(e) => setDbSearch(e.target.value)}
-                      placeholder="Ketik no. resi, nama seller, petugas..."
+                      placeholder="Ketik no. laporan (RTR-...), no. resi, seller, petugas..."
                       className="w-full rounded-xl border border-slate-300 pl-9 pr-3.5 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
                     />
                   </div>
@@ -2158,19 +2336,116 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                   </button>
                 </div>
               </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setDbViewMode('items')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      dbViewMode === 'items'
+                        ? 'bg-[#0F3D4C] text-white shadow-xs'
+                        : 'text-slate-700 hover:text-[#0F3D4C]'
+                    }`}
+                  >
+                    Daftar Resi ({filteredDatabaseItems.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDbViewMode('batches')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      dbViewMode === 'batches'
+                        ? 'bg-[#0F3D4C] text-white shadow-xs'
+                        : 'text-slate-700 hover:text-[#0F3D4C]'
+                    }`}
+                  >
+                    Per No. Laporan / Cetak Ulang ({groupedDatabaseBatches.length})
+                  </button>
+                </div>
+
+                {dbSearch.trim() && filteredDatabaseItems.length === 0 && (
+                  <button
+                    type="button"
+                    disabled={loadingReprintBatchId !== null}
+                    onClick={() => void handleOpenReprintBatch(dbSearch.trim())}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F3D4C] bg-white px-3 py-1.5 text-xs font-bold text-[#0F3D4C] hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    {loadingReprintBatchId
+                      ? 'Mencari di server...'
+                      : `Cari No. Laporan "${dbSearch.trim()}" & Cetak Ulang`}
+                  </button>
+                )}
+              </div>
             </section>
 
-            {/* Database Table */}
+            {/* Database Table / Batch List */}
             <section className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
               {filteredDatabaseItems.length === 0 ? (
                 <div className="p-8 text-center text-xs text-slate-500">
                   Tidak ada data serah terima retur yang cocok dengan filter saat ini.
                 </div>
-              ) : (
+              ) : dbViewMode === 'batches' ? (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse min-w-[920px]">
+                  <table className="w-full text-left border-collapse min-w-[780px]">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                        <th className="px-3.5 py-3">No. Laporan</th>
+                        <th className="px-3.5 py-3">Waktu Simpan</th>
+                        <th className="px-3.5 py-3">Nama Petugas</th>
+                        <th className="px-3.5 py-3">Seller</th>
+                        <th className="px-3.5 py-3">Total Paket</th>
+                        <th className="px-3.5 py-3 text-right">Cetak Ulang</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 text-xs">
+                      {groupedDatabaseBatches.map((batch) => {
+                        const sellerSummary =
+                          batch.sellers.length <= 1
+                            ? batch.sellers[0] || '-'
+                            : `${batch.sellers[0]} (+${batch.sellers.length - 1} lainnya)`;
+                        const isLoadingThis = loadingReprintBatchId === batch.batchId;
+                        return (
+                          <tr key={batch.batchId} className="hover:bg-slate-50/70">
+                            <td className="px-3.5 py-3 font-mono font-bold text-[#0F3D4C] whitespace-nowrap">
+                              {batch.batchId}
+                            </td>
+                            <td className="px-3.5 py-3 text-slate-600 whitespace-nowrap">
+                              <div className="font-medium text-slate-800">{batch.savedByName}</div>
+                              <div className="text-[11px] text-slate-500 tabular-nums">
+                                {formatDateTimeId(batch.savedAt)}
+                              </div>
+                            </td>
+                            <td className="px-3.5 py-3 font-medium text-slate-900">
+                              {batch.petugasName}
+                            </td>
+                            <td className="px-3.5 py-3 text-slate-800">{sellerSummary}</td>
+                            <td className="px-3.5 py-3 font-bold text-[#0F3D4C] tabular-nums whitespace-nowrap">
+                              {batch.count} resi
+                            </td>
+                            <td className="px-3.5 py-3 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                disabled={loadingReprintBatchId !== null}
+                                onClick={() => void handleOpenReprintBatch(batch.batchId)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F3D4C] bg-white px-3 py-1.5 text-[11px] font-bold text-[#0F3D4C] hover:bg-slate-50 disabled:opacity-60"
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                                {isLoadingThis ? 'Memuat...' : 'Cetak Ulang'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse min-w-[1040px]">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                        <th className="px-3.5 py-3">No. Laporan</th>
                         <th className="px-3.5 py-3">Tanggal Masuk</th>
                         <th className="px-3.5 py-3">Nama Seller</th>
                         <th className="px-3.5 py-3">No. Resi</th>
@@ -2178,62 +2453,80 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                         <th className="px-3.5 py-3">Alasan Pengembalian</th>
                         <th className="px-3.5 py-3">Nama Petugas</th>
                         <th className="px-3.5 py-3">Disimpan Oleh / Waktu</th>
-                        {isAdmin && <th className="px-3.5 py-3 text-right">Aksi Admin</th>}
+                        <th className="px-3.5 py-3 text-right">Aksi</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-xs">
-                      {filteredDatabaseItems.map((item) => (
-                        <tr key={item.id} className="hover:bg-slate-50/70">
-                          <td className="px-3.5 py-3 whitespace-nowrap text-slate-800">
-                            {formatReturDateIndonesian(item.tanggalMasuk)}
-                          </td>
-                          <td className="px-3.5 py-3 font-medium text-slate-900">
-                            {item.seller}
-                          </td>
-                          <td className="px-3.5 py-3 font-mono font-bold text-slate-900 whitespace-nowrap">
-                            {item.resi}
-                          </td>
-                          <td className="px-3.5 py-3 text-slate-700 max-w-[220px]">
-                            {item.remark || '-'}
-                          </td>
-                          <td className="px-3.5 py-3 text-slate-800">{item.alasan}</td>
-                          <td className="px-3.5 py-3 font-medium text-slate-900">
-                            {item.petugasName}
-                          </td>
-                          <td className="px-3.5 py-3 text-slate-600 whitespace-nowrap">
-                            <div className="font-medium text-slate-800">{item.savedByName}</div>
-                            <div className="text-[11px] text-slate-500 tabular-nums">
-                              {formatDateTimeId(item.savedAt)}
-                              {item.updatedAt ? ' (diedit)' : ''}
-                            </div>
-                          </td>
-                          {isAdmin && (
+                      {filteredDatabaseItems.map((item) => {
+                        const isLoadingThis = loadingReprintBatchId === item.batchId;
+                        return (
+                          <tr key={item.id} className="hover:bg-slate-50/70">
+                            <td className="px-3.5 py-3 font-mono text-[11px] font-semibold text-[#0F3D4C] whitespace-nowrap">
+                              {item.batchId}
+                            </td>
+                            <td className="px-3.5 py-3 whitespace-nowrap text-slate-800">
+                              {formatReturDateIndonesian(item.tanggalMasuk)}
+                            </td>
+                            <td className="px-3.5 py-3 font-medium text-slate-900">
+                              {item.seller}
+                            </td>
+                            <td className="px-3.5 py-3 font-mono font-bold text-slate-900 whitespace-nowrap">
+                              {item.resi}
+                            </td>
+                            <td className="px-3.5 py-3 text-slate-700 max-w-[220px]">
+                              {item.remark || '-'}
+                            </td>
+                            <td className="px-3.5 py-3 text-slate-800">{item.alasan}</td>
+                            <td className="px-3.5 py-3 font-medium text-slate-900">
+                              {item.petugasName}
+                            </td>
+                            <td className="px-3.5 py-3 text-slate-600 whitespace-nowrap">
+                              <div className="font-medium text-slate-800">{item.savedByName}</div>
+                              <div className="text-[11px] text-slate-500 tabular-nums">
+                                {formatDateTimeId(item.savedAt)}
+                                {item.updatedAt ? ' (diedit)' : ''}
+                              </div>
+                            </td>
                             <td className="px-3.5 py-3 text-right whitespace-nowrap">
                               <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => openEditModal(item)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#0F3D4C] hover:bg-slate-50"
+                                  disabled={loadingReprintBatchId !== null}
+                                  onClick={() => void handleOpenReprintBatch(item.batchId)}
+                                  title={`Cetak ulang laporan ${item.batchId}`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#0F3D4C] hover:bg-slate-50 disabled:opacity-60"
                                 >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                  Edit
+                                  <Printer className="w-3.5 h-3.5" />
+                                  {isLoadingThis ? 'Memuat...' : 'Cetak Ulang'}
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setDbActionError('');
-                                    setDeleteTarget(item);
-                                  }}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#C83232] hover:bg-red-50"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  Hapus
-                                </button>
+                                {isAdmin && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditModal(item)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#0F3D4C] hover:bg-slate-50"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                      Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setDbActionError('');
+                                        setDeleteTarget(item);
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#C83232] hover:bg-red-50"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      Hapus
+                                    </button>
+                                  </>
+                                )}
                               </div>
                             </td>
-                          )}
-                        </tr>
-                      ))}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -2542,20 +2835,20 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
 
       {/* PRINT-ONLY A4 PORTRAIT REPORT SHEET */}
       <section id="retur-print-sheet" className="retur-print-only">
-        {renderPrintSheetDocument()}
+        {activePrintSnapshot ? renderPrintSheetDocument(activePrintSnapshot) : null}
       </section>
 
-      {/* IN-PAGE MODAL: PRINT PREVIEW (A4 PORTRAIT) */}
+      {/* IN-PAGE MODAL: PRE-SAVE PRINT PREVIEW (A4 PORTRAIT) */}
       {printPreviewOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-6 retur-screen-only">
           <div className="w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl border border-slate-200 bg-slate-100 shadow-2xl overflow-hidden">
             <div className="px-5 py-3.5 bg-white border-b border-slate-200 flex items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-[#0F3D4C]">
-                  Preview Laporan Sebelum Cetak (A4 Portrait)
+                  Preview Laporan Sebelum Simpan &amp; Cetak (A4 Portrait)
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Periksa nama petugas, no. resi, remark, dan total paket sebelum mencetak.
+                  Periksa nama petugas, no. resi, remark, dan total paket. Nomor penanda laporan otomatis dibuat saat Anda menekan Simpan &amp; Cetak.
                 </p>
               </div>
               <button
@@ -2570,13 +2863,14 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
 
             <div className="flex-1 overflow-y-auto p-4 sm:p-6">
               <div className="mx-auto max-w-[794px] bg-white border border-slate-300 shadow-md p-6 sm:p-10 rounded-sm">
-                {renderPrintSheetDocument()}
+                {renderPrintSheetDocument(draftPreviewSnapshot)}
               </div>
             </div>
 
             <div className="px-5 py-3.5 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-slate-600">
-                Total siap cetak: <strong className="text-[#0F3D4C]">{draftRows.length} resi</strong>
+                Total siap simpan &amp; cetak:{' '}
+                <strong className="text-[#0F3D4C]">{draftRows.length} resi</strong>
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -2588,16 +2882,79 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                 </button>
                 <button
                   type="button"
+                  disabled={savingBatch}
                   onClick={() => {
                     setPrintPreviewOpen(false);
-                    window.requestAnimationFrame(() => {
-                      handlePrintReport();
-                    });
+                    handleOpenSaveConfirm();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#C83232] px-4 py-2 text-xs font-bold text-white hover:bg-[#A82424] disabled:opacity-60"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Simpan &amp; Cetak Sekarang
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IN-PAGE MODAL: REPRINT PREVIEW BY BATCH CODE */}
+      {reprintPreviewSnapshot && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-6 retur-screen-only">
+          <div className="w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl border border-slate-200 bg-slate-100 shadow-2xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-white border-b border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#0F3D4C]">
+                  Cetak Ulang Laporan —{' '}
+                  <span className="font-mono">{reprintPreviewSnapshot.batchCode}</span>
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Dokumen resmi serah terima retur dengan nomor penanda tersimpan di database.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReprintPreviewSnapshot(null)}
+                className="text-slate-400 hover:text-slate-600"
+                aria-label="Tutup cetak ulang"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+              <div className="mx-auto max-w-[794px] bg-white border border-slate-300 shadow-md p-6 sm:p-10 rounded-sm">
+                {renderPrintSheetDocument(reprintPreviewSnapshot)}
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-600">
+                No. Laporan:{' '}
+                <strong className="font-mono text-[#0F3D4C]">
+                  {reprintPreviewSnapshot.batchCode}
+                </strong>{' '}
+                · Total: <strong>{reprintPreviewSnapshot.rows.length} resi</strong>
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReprintPreviewSnapshot(null)}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const snapshotToPrint = reprintPreviewSnapshot;
+                    setReprintPreviewSnapshot(null);
+                    triggerSnapshotPrint(snapshotToPrint);
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F3D4C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A2C37]"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  Cetak Sekarang
+                  Cetak Ulang Sekarang
                 </button>
               </div>
             </div>
@@ -2627,7 +2984,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                 Hapus semua {draftRows.length} resi dari daftar sementara?
               </p>
               <p className="text-slate-600">
-                Gunakan opsi ini jika ada kesalahan input atau salah pilih seller/alasan sebelum dicetak atau disimpan. Data yang sudah tersimpan di database tidak akan terpengaruh.
+                Gunakan opsi ini jika ada kesalahan input atau salah pilih seller/alasan sebelum disimpan &amp; dicetak. Data yang sudah tersimpan di database tidak akan terpengaruh.
               </p>
             </div>
             <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
@@ -2651,13 +3008,13 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
         </div>
       )}
 
-      {/* IN-PAGE CONFIRMATION MODAL: SAVE BATCH */}
+      {/* IN-PAGE CONFIRMATION MODAL: SAVE & PRINT BATCH */}
       {confirmSaveOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 retur-screen-only">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-bold text-[#0F3D4C]">
-                Konfirmasi Simpan ke Database
+                Konfirmasi Simpan &amp; Cetak Laporan
               </h3>
               <button
                 type="button"
@@ -2671,7 +3028,10 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
             </div>
             <div className="p-5 space-y-3 text-xs text-slate-700 leading-relaxed">
               <p className="text-sm font-semibold text-slate-900">
-                Simpan {draftRows.length} resi? Pastikan laporan sudah dicetak, karena tabel akan dikosongkan.
+                Simpan &amp; cetak {draftRows.length} resi sekarang?
+              </p>
+              <p className="text-slate-600">
+                Sistem akan menyimpan seluruh data dengan <strong>Nomor Penanda Laporan (RTR-...)</strong> agar bisa dicetak ulang di tab Database, membuka jendela cetak A4, lalu mengosongkan tabel input.
               </p>
               <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 space-y-1">
                 <div>
@@ -2683,7 +3043,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
               </div>
               {dbDuplicateCount > 0 && (
                 <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-[#C83232] font-medium">
-                  Catatan: Terdapat <strong>{dbDuplicateCount} resi</strong> yang sudah ada di database sebelumnya (tetap akan ikut disimpan dalam batch ini).
+                  Catatan: Terdapat <strong>{dbDuplicateCount} resi</strong> yang sudah ada di database sebelumnya (tetap akan ikut disimpan dalam laporan ini).
                 </div>
               )}
               {tableDuplicateCount > 0 && (
@@ -2707,8 +3067,8 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                 onClick={() => void handleConfirmSaveBatch()}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#C83232] px-4 py-2 text-xs font-bold text-white hover:bg-[#A82424] disabled:opacity-60"
               >
-                <Save className="w-3.5 h-3.5" />
-                {savingBatch ? 'Menyimpan...' : `Ya, Simpan ${draftRows.length} Resi`}
+                <Printer className="w-3.5 h-3.5" />
+                {savingBatch ? 'Menyimpan & Mencetak...' : `Ya, Simpan & Cetak (${draftRows.length} Resi)`}
               </button>
             </div>
           </div>

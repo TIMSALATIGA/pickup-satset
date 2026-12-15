@@ -89,6 +89,16 @@ export function generateComplaintTicketCode(): string {
   return `CMP-${ymd}-${seq}`;
 }
 
+export function generateReturBatchCode(): string {
+  const now = new Date();
+  const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  const hm = `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+  const seq = String(Math.floor(1000 + Math.random() * 9000));
+  return `RTR-${ymd}-${hm}-${seq}`;
+}
+
 export function makeSafeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
   return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
@@ -2368,7 +2378,7 @@ export async function saveReturBatch(
     return { tanggalMasuk, seller, resi, resiNorm, remark, alasan };
   });
 
-  const batchId = makeSafeId('rbt');
+  const batchId = generateReturBatchCode();
   const batch = writeBatch(db);
 
   batch.set(doc(db, 'retur_batches', batchId), {
@@ -2404,6 +2414,26 @@ export async function saveReturBatch(
       err,
       `WRITE_BATCH retur_batches/${batchId} + ${normalizedRows.length} retur_items`
     );
+  }
+}
+
+export async function getReturItemsByBatchId(batchId: string): Promise<ReturItem[]> {
+  const cleanBatchId = batchId.trim();
+  if (!cleanBatchId || !/^[a-zA-Z0-9_-]{1,128}$/.test(cleanBatchId)) {
+    throw new Error('Nomor penanda laporan tidak valid.');
+  }
+  try {
+    const q = query(
+      collection(db, 'retur_items'),
+      where('batchId', '==', cleanBatchId),
+      limit(450)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapReturItem(d.id, d.data()))
+      .sort((a, b) => a.id.localeCompare(b.id));
+  } catch (err) {
+    throw buildDetailedReturError(err, `QUERY retur_items (batchId == ${cleanBatchId})`);
   }
 }
 
