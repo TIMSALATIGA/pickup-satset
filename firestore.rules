@@ -424,6 +424,54 @@ service cloud.firestore {
         && data.timestamp is timestamp;
     }
 
+    function isValidReturDate(d) {
+      return d is string && d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidReturItem(data) {
+      return data.keys().hasAll([
+          'tanggalMasuk', 'seller', 'resi', 'resiNorm', 'remark', 'alasan',
+          'petugasName', 'savedBy', 'savedByName', 'savedAt', 'batchId'
+        ])
+        && data.keys().hasOnly([
+          'tanggalMasuk', 'seller', 'resi', 'resiNorm', 'remark', 'alasan',
+          'petugasName', 'savedBy', 'savedByName', 'savedAt', 'batchId',
+          'updatedBy', 'updatedAt'
+        ])
+        && isValidReturDate(data.tanggalMasuk)
+        && data.seller is string && data.seller.trim().size() >= 1 && data.seller.size() <= 120
+        && data.resi is string && data.resi.trim().size() >= 2 && data.resi.size() <= 80
+        && data.resiNorm is string && data.resiNorm.size() >= 2 && data.resiNorm.size() <= 80 && !data.resiNorm.matches('.*[a-z\\s].*')
+        && data.remark is string && data.remark.size() <= 300
+        && data.alasan is string && data.alasan.trim().size() >= 2 && data.alasan.size() <= 120
+        && data.petugasName is string && data.petugasName.trim().size() >= 2 && data.petugasName.size() <= 80
+        && data.savedBy is string && isValidId(data.savedBy)
+        && data.savedByName is string && data.savedByName.trim().size() >= 2 && data.savedByName.size() <= 80
+        && data.savedAt is timestamp
+        && data.batchId is string && isValidId(data.batchId)
+        && (!data.keys().hasAny(['updatedBy']) || (data.updatedBy is string && isValidId(data.updatedBy)))
+        && (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
+    }
+
+    function isValidReturBatch(data) {
+      return data.keys().hasAll(['tanggal', 'jumlah', 'petugasName', 'savedBy', 'savedAt'])
+        && data.keys().hasOnly(['tanggal', 'jumlah', 'petugasName', 'savedBy', 'savedAt'])
+        && isValidReturDate(data.tanggal)
+        && data.jumlah is number && data.jumlah >= 1 && data.jumlah <= 450
+        && data.petugasName is string && data.petugasName.trim().size() >= 2 && data.petugasName.size() <= 80
+        && data.savedBy is string && isValidId(data.savedBy)
+        && data.savedAt is timestamp;
+    }
+
+    function isValidReturOption(data) {
+      return data.keys().hasAll(['nama', 'aktif'])
+        && data.keys().hasOnly(['nama', 'aktif', 'updatedBy', 'updatedAt'])
+        && data.nama is string && data.nama.trim().size() >= 2 && data.nama.size() <= 120
+        && data.aktif is bool
+        && (!data.keys().hasAny(['updatedBy']) || (data.updatedBy is string && isValidId(data.updatedBy)))
+        && (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
+    }
+
     // --- Collection Rules ---
     match /staff_accounts/{accountId} {
       allow get: if isVerified() && isValidId(accountId) && (isDispatcherOrManager() || (existing().email is string && existing().email.lower() == request.auth.token.email.lower()));
@@ -836,6 +884,68 @@ service cloud.firestore {
           && incoming().timestamp == request.time;
         allow update, delete: if false;
       }
+    }
+
+    match /retur_items/{itemId} {
+      allow get: if isVerified() && isValidId(itemId) && isDispatcher();
+      allow list: if isVerified() && isDispatcher();
+      allow create: if isVerified() && isValidId(itemId) && isDispatcher()
+        && isValidReturItem(incoming())
+        && incoming().savedBy == request.auth.uid
+        && incoming().savedAt == request.time
+        && !incoming().keys().hasAny(['updatedBy', 'updatedAt']);
+      allow update: if isVerified() && isValidId(itemId) && isAdminOrSuper()
+        && isValidReturItem(incoming())
+        && incoming().petugasName == existing().petugasName
+        && incoming().savedBy == existing().savedBy
+        && incoming().savedByName == existing().savedByName
+        && incoming().savedAt == existing().savedAt
+        && incoming().batchId == existing().batchId
+        && incoming().keys().hasAll(['updatedBy', 'updatedAt'])
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'tanggalMasuk', 'seller', 'resi', 'resiNorm', 'remark', 'alasan', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(itemId) && isAdminOrSuper();
+    }
+
+    match /retur_batches/{batchId} {
+      allow get: if isVerified() && isValidId(batchId) && isDispatcher();
+      allow list: if isVerified() && isDispatcher();
+      allow create: if isVerified() && isValidId(batchId) && isDispatcher()
+        && isValidReturBatch(incoming())
+        && incoming().savedBy == request.auth.uid
+        && incoming().savedAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /retur_sellers/{sellerId} {
+      allow get: if isVerified() && isValidId(sellerId) && isDispatcher();
+      allow list: if isVerified() && isDispatcher();
+      allow create: if isVerified() && isValidId(sellerId) && isAdminOrSuper()
+        && isValidReturOption(incoming())
+        && (!incoming().keys().hasAny(['updatedBy']) || incoming().updatedBy == request.auth.uid)
+        && (!incoming().keys().hasAny(['updatedAt']) || incoming().updatedAt == request.time);
+      allow update: if isVerified() && isValidId(sellerId) && isAdminOrSuper()
+        && isValidReturOption(incoming())
+        && (!incoming().keys().hasAny(['updatedBy']) || incoming().updatedBy == request.auth.uid)
+        && (!incoming().keys().hasAny(['updatedAt']) || incoming().updatedAt == request.time);
+      allow delete: if false;
+    }
+
+    match /retur_reasons/{reasonId} {
+      allow get: if isVerified() && isValidId(reasonId) && isDispatcher();
+      allow list: if isVerified() && isDispatcher();
+      allow create: if isVerified() && isValidId(reasonId) && isAdminOrSuper()
+        && isValidReturOption(incoming())
+        && (!incoming().keys().hasAny(['updatedBy']) || incoming().updatedBy == request.auth.uid)
+        && (!incoming().keys().hasAny(['updatedAt']) || incoming().updatedAt == request.time);
+      allow update: if isVerified() && isValidId(reasonId) && isAdminOrSuper()
+        && isValidReturOption(incoming())
+        && (!incoming().keys().hasAny(['updatedBy']) || incoming().updatedBy == request.auth.uid)
+        && (!incoming().keys().hasAny(['updatedAt']) || incoming().updatedAt == request.time);
+      allow delete: if false;
     }
   }
 }

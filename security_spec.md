@@ -33,3 +33,18 @@
 12. **Modifying or Deleting Audit Log**: `update` or `delete /pickups/p1/logs/log1` by any role including `superadmin` -> **PERMISSION_DENIED**.
 13. **Valid Auditable Status Correction**: Batch update `/pickups/p1` + create `/pickups/p1/logs/{corId}` by `admin`/`superadmin` with `action: 'status_corrected'`, `fromStatus`, `toStatus != 'picked_up'`, `reason` -> **ALLOWED**.
 14. **Admin Assigned as Pickup Officer Completes Own Assigned Pickup With Valid Proof**: `update /pickups/p_admin` (assigned to `admin_1`) by `admin_1` with `status: 'picked_up'`, valid `fsproof://{proofId}` uploaded by `admin_1`, and `pickedUpAt: serverTimestamp()` -> **ALLOWED**.
+
+9. **Return Handover RBAC & Staff Accountability (`retur_*`)**:
+   - Level "petugas" (`superadmin`, `atasan`, `admin`, `cs`) may read `retur_items`, `retur_batches`, `retur_sellers`, `retur_reasons` and create `retur_items` + `retur_batches` with mandatory `petugasName` (trimmed 2–80 chars), `savedBy == request.auth.uid`, and `savedAt == request.time`.
+   - `cs` and `atasan` cannot `update` or `delete` `retur_items`, nor create/update `retur_sellers` or `retur_reasons`.
+   - Level "admin" (`superadmin`, `admin`) may `update` (recording `updatedBy == request.auth.uid` and `updatedAt == request.time`) and `delete` `retur_items`, and may `create`/`update` `retur_sellers` and `retur_reasons`.
+   - `retur_batches` is strictly immutable (`update, delete` denied for everyone).
+   - `kurir` and `driver` are completely denied access (`read`/`write`) to all `retur_*` collections.
+10. **Return Resi Normalization**: Every `retur_items` document stores normalized `resiNorm` (uppercase, no whitespace) for duplicate-AWB queries.
+
+15. **Petugas (`cs`/`atasan`) Creates `retur_batches` & `retur_items` With Valid `petugasName`**: Batch write with `petugasName` (2–80 chars), `savedBy == auth.uid`, `savedAt == request.time` -> **ALLOWED**.
+16. **Create `retur_items` / `retur_batches` Without or Whitespace-Only `petugasName`**: Missing or `< 2` trimmed chars `petugasName` -> **PERMISSION_DENIED**.
+17. **Field Agents (`kurir`/`driver`) Read or Query Any `retur_*` Collection**: `get`/`list` on `retur_items`, `retur_batches`, `retur_sellers`, `retur_reasons` -> **PERMISSION_DENIED**.
+18. **Petugas (`cs`/`atasan`) Updates or Deletes `retur_items` or Manages `retur_sellers`/`retur_reasons`**: `update`/`delete` on `retur_items` or `create`/`update` on `retur_sellers`/`retur_reasons` -> **PERMISSION_DENIED**.
+19. **Admin / Superadmin Updates & Deletes `retur_items` + Manages `retur_sellers`/`retur_reasons`**: `update` with `updatedBy`/`updatedAt` and `delete` on `retur_items`, `create`/`update` on `retur_sellers`/`retur_reasons` -> **ALLOWED**.
+20. **Modify or Delete `retur_batches` by Any Role (Including Superadmin)**: `update`/`delete` on `retur_batches` -> **PERMISSION_DENIED**.

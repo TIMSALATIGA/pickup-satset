@@ -36,6 +36,9 @@ import {
   PickupLogAction,
   PickupRequest,
   PickupStatus,
+  RETUR_LIMITS,
+  ReturItem,
+  ReturMasterOption,
   SALATIGA_CENTER_COORDS,
   STATUS_META,
   SalatigaDistrict,
@@ -43,11 +46,14 @@ import {
   StaffAccount,
   UserProfile,
   UserRole,
+  canAccessReturFeature,
   canDeleteComplaints,
   canManageCustomerDirectory,
+  canManageReturAdmin,
   canMergeCustomerDuplicates,
   canReopenClosedComplaints,
   canReopenFailedPickups,
+  normalizeResi,
 } from '../types';
 
 function toDate(val: unknown): Date | null {
@@ -2161,5 +2167,350 @@ export async function deleteComplaintTicket(
     await deleteDoc(doc(db, 'complaints', complaintId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `complaints/${complaintId}`);
+  }
+}
+
+function buildDetailedReturError(err: unknown, operationDetail: string): Error {
+  const code = (err as { code?: string })?.code || '';
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  if (code === 'permission-denied' || rawMessage.includes('Missing or insufficient permissions')) {
+    return new Error(
+      `Akses ditolak (permission-denied) saat operasi ${operationDetail}. Pastikan akun memiliki hak akses aktif dan seluruh kolom wajib valid.`
+    );
+  }
+  if (code === 'unauthenticated') {
+    return new Error(`Sesi login berakhir saat operasi ${operationDetail}. Silakan masuk kembali.`);
+  }
+  if (code === 'unavailable' || rawMessage.includes('offline') || rawMessage.includes('network')) {
+    return new Error(`Koneksi internet terganggu saat operasi ${operationDetail}. Draft Anda tetap tersimpan lokal.`);
+  }
+  return new Error(`Gagal menjalankan operasi ${operationDetail}: ${rawMessage || 'Silakan coba lagi.'}`);
+}
+
+export function mapReturItem(id: string, data: Record<string, unknown>): ReturItem {
+  const resi = String(data.resi || '');
+  return {
+    id,
+    tanggalMasuk: String(data.tanggalMasuk || ''),
+    seller: String(data.seller || ''),
+    resi,
+    resiNorm: String(data.resiNorm || normalizeResi(resi)),
+    remark: String(data.remark || ''),
+    alasan: String(data.alasan || ''),
+    petugasName: String(data.petugasName || ''),
+    savedBy: String(data.savedBy || ''),
+    savedByName: String(data.savedByName || ''),
+    savedAt: toDate(data.savedAt),
+    batchId: String(data.batchId || ''),
+    updatedBy: data.updatedBy ? String(data.updatedBy) : undefined,
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export function mapReturMasterOption(id: string, data: Record<string, unknown>): ReturMasterOption {
+  return {
+    id,
+    nama: String(data.nama || ''),
+    aktif: data.aktif !== false,
+    updatedBy: data.updatedBy ? String(data.updatedBy) : undefined,
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export async function checkResiDuplicateInDb(
+  resiNorm: string
+): Promise<{ exists: boolean; tanggalMasuk?: string; seller?: string; petugasName?: string }> {
+  const norm = normalizeResi(resiNorm);
+  if (!norm || norm.length < RETUR_LIMITS.resiMin) {
+    return { exists: false };
+  }
+  try {
+    const q = query(
+      collection(db, 'retur_items'),
+      where('resiNorm', '==', norm),
+      limit(5)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) {
+      return { exists: false };
+    }
+    const items = snap.docs
+      .map((d) => mapReturItem(d.id, d.data()))
+      .sort((a, b) => (b.savedAt?.getTime() || 0) - (a.savedAt?.getTime() || 0));
+    const latest = items[0];
+    return {
+      exists: true,
+      tanggalMasuk: latest?.tanggalMasuk || '',
+      seller: latest?.seller || '',
+      petugasName: latest?.petugasName || '',
+    };
+  } catch (err) {
+    throw buildDetailedReturError(err, `QUERY retur_items (resiNorm == ${norm})`);
+  }
+}
+
+export interface ResiDbMatchInfo {
+  tanggalMasuk: string;
+  seller: string;
+  petugasName: string;
+}
+
+export async function checkResiDuplicatesBatchInDb(
+  resiNorms: string[]
+): Promise<Record<string, ResiDbMatchInfo>> {
+  const uniqueNorms = Array.from(
+    new Set(
+      resiNorms
+        .map((r) => normalizeResi(r))
+        .filter((norm) => norm.length >= RETUR_LIMITS.resiMin && norm.length <= RETUR_LIMITS.resiMax)
+    )
+  );
+  const matches: Record<string, ResiDbMatchInfo> = {};
+  if (uniqueNorms.length === 0) {
+    return matches;
+  }
+
+  const chunkSize = 30;
+  try {
+    for (let i = 0; i < uniqueNorms.length; i += chunkSize) {
+      const chunk = uniqueNorms.slice(i, i + chunkSize);
+      const q = query(
+        collection(db, 'retur_items'),
+        where('resiNorm', 'in', chunk),
+        limit(100)
+      );
+      const snap = await getDocs(q);
+      const items = snap.docs
+        .map((d) => mapReturItem(d.id, d.data()))
+        .sort((a, b) => (b.savedAt?.getTime() || 0) - (a.savedAt?.getTime() || 0));
+
+      for (const item of items) {
+        const key = item.resiNorm || normalizeResi(item.resi);
+        if (key && !matches[key]) {
+          matches[key] = {
+            tanggalMasuk: item.tanggalMasuk || '',
+            seller: item.seller || '',
+            petugasName: item.petugasName || '',
+          };
+        }
+      }
+    }
+    return matches;
+  } catch (err) {
+    throw buildDetailedReturError(
+      err,
+      `QUERY retur_items batch (${uniqueNorms.length} resi)`
+    );
+  }
+}
+
+export async function saveReturBatch(
+  actor: UserProfile,
+  params: {
+    petugasName: string;
+    batchTanggal: string;
+    rows: Array<{
+      tanggalMasuk: string;
+      seller: string;
+      resi: string;
+      remark: string;
+      alasan: string;
+    }>;
+  }
+): Promise<{ batchId: string; count: number }> {
+  const { effectiveRole, safeActorName } = await resolveFreshActorIdentity(actor);
+  if (!canAccessReturFeature(effectiveRole)) {
+    throw new Error(
+      'Akses ditolak: peran Anda tidak diizinkan menyimpan data Serah Terima Retur.'
+    );
+  }
+
+  const cleanPetugas = params.petugasName.trim();
+  if (cleanPetugas.length < RETUR_LIMITS.petugasMin || cleanPetugas.length > RETUR_LIMITS.petugasMax) {
+    throw new Error(
+      `Nama Petugas wajib diisi (${RETUR_LIMITS.petugasMin}–${RETUR_LIMITS.petugasMax} karakter).`
+    );
+  }
+
+  if (params.rows.length === 0) {
+    throw new Error('Tidak ada paket resi di tabel untuk disimpan.');
+  }
+  if (params.rows.length > RETUR_LIMITS.maxBatchItems) {
+    throw new Error(
+      `Jumlah paket melebihi batas maksimal ${RETUR_LIMITS.maxBatchItems} resi per sesi simpan. Simpan sebagian terlebih dahulu atau pisahkan batch.`
+    );
+  }
+
+  const batchTanggal = FIELD_PATTERNS.dateKey.test(params.batchTanggal.trim())
+    ? params.batchTanggal.trim()
+    : getTodayDateKey();
+
+  const normalizedRows = params.rows.map((row, idx) => {
+    const tanggalMasuk = row.tanggalMasuk.trim();
+    const seller = row.seller.trim().slice(0, RETUR_LIMITS.sellerMax);
+    const resi = row.resi.trim().slice(0, RETUR_LIMITS.resiMax);
+    const resiNorm = normalizeResi(resi).slice(0, RETUR_LIMITS.resiMax);
+    const remark = row.remark.trim().slice(0, RETUR_LIMITS.remarkMax);
+    const alasan = row.alasan.trim().slice(0, RETUR_LIMITS.alasanMax);
+
+    if (!FIELD_PATTERNS.dateKey.test(tanggalMasuk)) {
+      throw new Error(`Baris #${idx + 1}: Format Tanggal Masuk tidak valid.`);
+    }
+    if (!seller) {
+      throw new Error(`Baris #${idx + 1}: Nama Seller tidak boleh kosong.`);
+    }
+    if (resiNorm.length < RETUR_LIMITS.resiMin) {
+      throw new Error(`Baris #${idx + 1}: No. Resi minimal ${RETUR_LIMITS.resiMin} karakter.`);
+    }
+    if (alasan.length < 2) {
+      throw new Error(`Baris #${idx + 1}: Alasan pengembalian tidak boleh kosong.`);
+    }
+    return { tanggalMasuk, seller, resi, resiNorm, remark, alasan };
+  });
+
+  const batchId = makeSafeId('rbt');
+  const batch = writeBatch(db);
+
+  batch.set(doc(db, 'retur_batches', batchId), {
+    tanggal: batchTanggal,
+    jumlah: normalizedRows.length,
+    petugasName: cleanPetugas,
+    savedBy: actor.uid,
+    savedAt: serverTimestamp(),
+  });
+
+  for (const row of normalizedRows) {
+    const itemId = makeSafeId('rit');
+    batch.set(doc(db, 'retur_items', itemId), {
+      tanggalMasuk: row.tanggalMasuk,
+      seller: row.seller,
+      resi: row.resi,
+      resiNorm: row.resiNorm,
+      remark: row.remark,
+      alasan: row.alasan,
+      petugasName: cleanPetugas,
+      savedBy: actor.uid,
+      savedByName: safeActorName,
+      savedAt: serverTimestamp(),
+      batchId,
+    });
+  }
+
+  try {
+    await batch.commit();
+    return { batchId, count: normalizedRows.length };
+  } catch (err) {
+    throw buildDetailedReturError(
+      err,
+      `WRITE_BATCH retur_batches/${batchId} + ${normalizedRows.length} retur_items`
+    );
+  }
+}
+
+export async function updateReturItem(
+  actor: UserProfile,
+  item: ReturItem,
+  updates: {
+    tanggalMasuk: string;
+    seller: string;
+    resi: string;
+    remark: string;
+    alasan: string;
+  }
+): Promise<void> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  if (!canManageReturAdmin(effectiveRole)) {
+    throw new Error('Hanya Control Tower Lead dan Hub & Traffic Admin yang dapat mengedit data retur.');
+  }
+
+  const tanggalMasuk = updates.tanggalMasuk.trim();
+  const seller = updates.seller.trim().slice(0, RETUR_LIMITS.sellerMax);
+  const resi = updates.resi.trim().slice(0, RETUR_LIMITS.resiMax);
+  const resiNorm = normalizeResi(resi).slice(0, RETUR_LIMITS.resiMax);
+  const remark = updates.remark.trim().slice(0, RETUR_LIMITS.remarkMax);
+  const alasan = updates.alasan.trim().slice(0, RETUR_LIMITS.alasanMax);
+
+  if (!FIELD_PATTERNS.dateKey.test(tanggalMasuk)) {
+    throw new Error('Format Tanggal Masuk tidak valid.');
+  }
+  if (!seller) throw new Error('Nama Seller wajib diisi.');
+  if (resiNorm.length < RETUR_LIMITS.resiMin) {
+    throw new Error('No. Resi minimal 2 karakter.');
+  }
+  if (alasan.length < 2) {
+    throw new Error('Alasan pengembalian minimal 2 karakter.');
+  }
+
+  try {
+    await updateDoc(doc(db, 'retur_items', item.id), {
+      tanggalMasuk,
+      seller,
+      resi,
+      resiNorm,
+      remark,
+      alasan,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    throw buildDetailedReturError(err, `UPDATE retur_items/${item.id}`);
+  }
+}
+
+export async function deleteReturItem(
+  actor: UserProfile,
+  itemId: string
+): Promise<void> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  if (!canManageReturAdmin(effectiveRole)) {
+    throw new Error('Hanya Control Tower Lead dan Hub & Traffic Admin yang dapat menghapus data retur.');
+  }
+
+  try {
+    await deleteDoc(doc(db, 'retur_items', itemId));
+  } catch (err) {
+    throw buildDetailedReturError(err, `DELETE retur_items/${itemId}`);
+  }
+}
+
+export async function saveReturMasterOption(
+  actor: UserProfile,
+  collectionName: 'retur_sellers' | 'retur_reasons',
+  params: {
+    id?: string;
+    nama: string;
+    aktif: boolean;
+  }
+): Promise<string> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  if (!canManageReturAdmin(effectiveRole)) {
+    throw new Error('Hanya Control Tower Lead dan Hub & Traffic Admin yang dapat mengelola pengaturan retur.');
+  }
+
+  const nama = params.nama.trim().slice(0, RETUR_LIMITS.sellerMax);
+  if (nama.length < 2) {
+    throw new Error('Nama minimal 2 karakter.');
+  }
+
+  const docId = params.id || makeSafeId(collectionName === 'retur_sellers' ? 'rsel' : 'rrsn');
+  const payload = {
+    nama,
+    aktif: Boolean(params.aktif),
+    updatedBy: actor.uid,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (params.id) {
+      await updateDoc(doc(db, collectionName, docId), payload);
+    } else {
+      await setDoc(doc(db, collectionName, docId), payload);
+    }
+    return docId;
+  } catch (err) {
+    throw buildDetailedReturError(
+      err,
+      `${params.id ? 'UPDATE' : 'CREATE'} ${collectionName}/${docId}`
+    );
   }
 }

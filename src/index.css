@@ -30,3 +30,28 @@
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+
+.retur-print-only {
+  display: none;
+}
+
+@page retur-a4-portrait {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@media print {
+  body.printing-retur-report {
+    background-color: #ffffff !important;
+  }
+
+  body.printing-retur-report .retur-screen-only {
+    display: none !important;
+  }
+
+  body.printing-retur-report .retur-print-only {
+    display: block !important;
+    page: retur-a4-portrait;
+    width: 100%;
+  }
+}

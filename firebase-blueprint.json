@@ -778,6 +778,168 @@
         }
       },
       "required": ["action", "note", "actorId", "actorName", "actorRole", "timestamp"]
+    },
+    "ReturItem": {
+      "title": "ReturItem",
+      "description": "Individual return package handover item recorded by warehouse/CS staff and handed over to seller.",
+      "type": "object",
+      "properties": {
+        "tanggalMasuk": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "seller": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "resi": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "resiNorm": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "remark": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "alasan": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "petugasName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "savedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "savedByName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "savedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "batchId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tanggalMasuk",
+        "seller",
+        "resi",
+        "resiNorm",
+        "remark",
+        "alasan",
+        "petugasName",
+        "savedBy",
+        "savedByName",
+        "savedAt",
+        "batchId"
+      ]
+    },
+    "ReturBatch": {
+      "title": "ReturBatch",
+      "description": "Immutable session summary record for an atomic batch of return package handover items.",
+      "type": "object",
+      "properties": {
+        "tanggal": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "jumlah": {
+          "type": "number"
+        },
+        "petugasName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "savedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "savedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tanggal", "jumlah", "petugasName", "savedBy", "savedAt"]
+    },
+    "ReturSeller": {
+      "title": "ReturSeller",
+      "description": "Managed seller master entry for return package handover autocomplete.",
+      "type": "object",
+      "properties": {
+        "nama": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "aktif": {
+          "type": "boolean"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["nama", "aktif"]
+    },
+    "ReturReason": {
+      "title": "ReturReason",
+      "description": "Managed return reason master entry for return package handover autocomplete.",
+      "type": "object",
+      "properties": {
+        "nama": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "aktif": {
+          "type": "boolean"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["nama", "aktif"]
     }
   },
   "firestore": {
@@ -820,6 +982,22 @@
     "/complaints/{complaintId}/followups/{followupId}": {
       "schema": { "$ref": "#/entities/ComplaintFollowUp" },
       "description": "Immutable follow-up chronology logs for complaint tickets."
+    },
+    "/retur_items/{itemId}": {
+      "schema": { "$ref": "#/entities/ReturItem" },
+      "description": "Recorded return package handover items linked to a retur_batches session."
+    },
+    "/retur_batches/{batchId}": {
+      "schema": { "$ref": "#/entities/ReturBatch" },
+      "description": "Immutable batch headers for return handover save sessions."
+    },
+    "/retur_sellers/{sellerId}": {
+      "schema": { "$ref": "#/entities/ReturSeller" },
+      "description": "Seller master list for return package handover autocomplete."
+    },
+    "/retur_reasons/{reasonId}": {
+      "schema": { "$ref": "#/entities/ReturReason" },
+      "description": "Return reason master list for return package handover autocomplete."
     }
   }
 }

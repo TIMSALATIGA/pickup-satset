@@ -27,6 +27,7 @@ import {
   Menu,
   MessageSquareWarning,
   PackageCheck,
+  PackageMinus,
   PanelLeftClose,
   PanelLeftOpen,
   RotateCcw,
@@ -47,6 +48,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { PickupDetailModal } from './components/PickupDetailModal';
 import { PickupListWorkspace } from './components/PickupListWorkspace';
+import { ReturWorkspace } from './components/ReturWorkspace';
 import { SuperadminWorkspace } from './components/SuperadminWorkspace';
 import { OperationType, auth, db, googleProvider, handleFirestoreError } from './firebase';
 import {
@@ -54,6 +56,8 @@ import {
   mapCourierLocation,
   mapNotification,
   mapPickup,
+  mapReturItem,
+  mapReturMasterOption,
   mapSavedCustomer,
   mapStaffAccount,
   mapUserProfile,
@@ -66,10 +70,13 @@ import {
   NotificationItem,
   PickupRequest,
   ROLE_LABELS,
+  ReturItem,
+  ReturMasterOption,
   SavedCustomer,
   StaffAccount,
   UserProfile,
   UserRole,
+  canAccessReturFeature,
   canManageCustomerDirectory,
   canReopenFailedPickups,
   formatAccountIdentifier,
@@ -81,6 +88,7 @@ type WorkspaceView =
   | 'cs'
   | 'pickup_list'
   | 'complaints'
+  | 'retur'
   | 'customers'
   | 'kurir'
   | 'admin'
@@ -91,6 +99,7 @@ const WORKSPACE_NAV: { id: WorkspaceView; label: string; icon: typeof ClipboardL
   { id: 'cs', label: 'Input Pickup', icon: ClipboardList },
   { id: 'pickup_list', label: 'Pickup List', icon: ListChecks },
   { id: 'complaints', label: 'Tiket Komplain', icon: MessageSquareWarning },
+  { id: 'retur', label: 'Serah Terima Retur', icon: PackageMinus },
   { id: 'customers', label: 'Buku Pelanggan', icon: BookUser },
   { id: 'kurir', label: 'Rider & Driver PWA', icon: Smartphone },
   { id: 'admin', label: 'Hub & Traffic Admin', icon: PackageCheck },
@@ -129,6 +138,9 @@ export default function App() {
   const [pickups, setPickups] = useState<PickupRequest[]>([]);
   const [savedCustomers, setSavedCustomers] = useState<SavedCustomer[]>([]);
   const [complaints, setComplaints] = useState<ComplaintTicket[]>([]);
+  const [returItems, setReturItems] = useState<ReturItem[]>([]);
+  const [returSellers, setReturSellers] = useState<ReturMasterOption[]>([]);
+  const [returReasons, setReturReasons] = useState<ReturMasterOption[]>([]);
   const [courierLocations, setCourierLocations] = useState<CourierLocation[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
@@ -426,6 +438,56 @@ export default function App() {
       setComplaints([]);
     }
 
+    // 7. Serah Terima Paket Retur (office roles only; kurir/driver isolated)
+    if (!isFieldAgent) {
+      const qReturItems = query(
+        collection(db, 'retur_items'),
+        orderBy('savedAt', 'desc'),
+        limit(500)
+      );
+      unsubs.push(
+        onSnapshot(
+          qReturItems,
+          (snap) => {
+            setReturItems(snap.docs.map((d) => mapReturItem(d.id, d.data())));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'retur_items')
+        )
+      );
+
+      const qReturSellers = query(collection(db, 'retur_sellers'), limit(250));
+      unsubs.push(
+        onSnapshot(
+          qReturSellers,
+          (snap) => {
+            const list = snap.docs
+              .map((d) => mapReturMasterOption(d.id, d.data()))
+              .sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+            setReturSellers(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'retur_sellers')
+        )
+      );
+
+      const qReturReasons = query(collection(db, 'retur_reasons'), limit(100));
+      unsubs.push(
+        onSnapshot(
+          qReturReasons,
+          (snap) => {
+            const list = snap.docs
+              .map((d) => mapReturMasterOption(d.id, d.data()))
+              .sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+            setReturReasons(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'retur_reasons')
+        )
+      );
+    } else {
+      setReturItems([]);
+      setReturSellers([]);
+      setReturReasons([]);
+    }
+
     return () => {
       unsubs.forEach((u) => u());
     };
@@ -483,6 +545,7 @@ export default function App() {
           v.id === 'cs' ||
           v.id === 'pickup_list' ||
           v.id === 'complaints' ||
+          v.id === 'retur' ||
           v.id === 'kurir'
       );
     }
@@ -493,12 +556,17 @@ export default function App() {
           v.id === 'cs' ||
           v.id === 'pickup_list' ||
           v.id === 'complaints' ||
+          v.id === 'retur' ||
           v.id === 'customers'
       );
     }
     if (role === 'cs') {
       return WORKSPACE_NAV.filter(
-        (v) => v.id === 'cs' || v.id === 'pickup_list' || v.id === 'complaints'
+        (v) =>
+          v.id === 'cs' ||
+          v.id === 'pickup_list' ||
+          v.id === 'complaints' ||
+          v.id === 'retur'
       );
     }
     return WORKSPACE_NAV.filter((v) => v.id === 'kurir');
@@ -1067,7 +1135,7 @@ export default function App() {
             </div>
           )}
 
-          <main className="flex-1 p-4 lg:p-8 max-w-[1440px] w-full mx-auto">
+          <main className="flex-1 p-4 lg:p-8 max-w-[1440px] w-full mx-auto print:p-0 print:max-w-none">
             {activeView === 'cs' && (
               <CSWorkspace
                 currentUser={profile}
@@ -1105,6 +1173,16 @@ export default function App() {
                 complaints={complaints}
                 staffAccounts={staffAccounts}
                 savedCustomers={savedCustomers}
+                onNotify={showToast}
+              />
+            )}
+
+            {activeView === 'retur' && canAccessReturFeature(profile.role) && (
+              <ReturWorkspace
+                currentUser={profile}
+                returItems={returItems}
+                returSellers={returSellers}
+                returReasons={returReasons}
                 onNotify={showToast}
               />
             )}

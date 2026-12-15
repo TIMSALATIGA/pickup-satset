@@ -1186,5 +1186,334 @@ test('28. superadmin and atasan (Branch Head) can edit all customer fields and d
   await assertSucceeds(superDb.collection('saved_customers').doc('cust_branch_1').delete());
 });
 
+test('29. Retur Level Petugas (cs & atasan): batch create retur_batches + retur_items with petugasName, query by resiNorm, read sellers/reasons -> ALLOWED', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection('retur_sellers').doc('sel_batik').set({
+      nama: 'Toko Batik Merbabu',
+      aktif: true,
+    });
+    await db.collection('retur_reasons').doc('rsn_double').set({
+      nama: 'Barang Double',
+      aktif: true,
+    });
+  });
+
+  const csDb = authedDb('cs_1', 'cs.pagi@dispatcher.jnesalatiga.local', true);
+  const atasanDb = authedDb('atasan_1', 'atasan.salatiga@gmail.com');
+
+  const batch = csDb.batch();
+  batch.set(csDb.collection('retur_batches').doc('batch_cs_1'), {
+    tanggal: '2026-12-15',
+    jumlah: 1,
+    petugasName: 'Budi Gudang',
+    savedBy: 'cs_1',
+    savedAt: serverTs(),
+  });
+  batch.set(csDb.collection('retur_items').doc('ritm_cs_1'), {
+    tanggalMasuk: '2026-12-15',
+    seller: 'Toko Batik Merbabu',
+    resi: 'JNE-00123-AB',
+    resiNorm: 'JNE-00123-AB',
+    remark: 'Dus penyok sedikit',
+    alasan: 'Barang Double',
+    petugasName: 'Budi Gudang',
+    savedBy: 'cs_1',
+    savedByName: 'Siti Dispatcher',
+    savedAt: serverTs(),
+    batchId: 'batch_cs_1',
+  });
+  await assertSucceeds(batch.commit());
+
+  await assertSucceeds(
+    csDb.collection('retur_items').where('resiNorm', '==', 'JNE-00123-AB').limit(5).get()
+  );
+  await assertSucceeds(atasanDb.collection('retur_items').limit(10).get());
+  await assertSucceeds(atasanDb.collection('retur_batches').doc('batch_cs_1').get());
+  await assertSucceeds(csDb.collection('retur_sellers').limit(10).get());
+  await assertSucceeds(csDb.collection('retur_reasons').limit(10).get());
+});
+
+test('30. Retur create without valid petugasName (missing, whitespace-only, or 1 char) or spoofed savedBy -> DENIED', async () => {
+  const csDb = authedDb('cs_1', 'cs.pagi@dispatcher.jnesalatiga.local', true);
+
+  await assertFails(
+    csDb.collection('retur_items').doc('ritm_no_petugas').set({
+      tanggalMasuk: '2026-12-15',
+      seller: 'Toko Batik Merbabu',
+      resi: 'JNE-99901',
+      resiNorm: 'JNE-99901',
+      remark: '',
+      alasan: 'Barang Double',
+      savedBy: 'cs_1',
+      savedByName: 'Siti Dispatcher',
+      savedAt: serverTs(),
+      batchId: 'batch_invalid_1',
+    })
+  );
+
+  await assertFails(
+    csDb.collection('retur_items').doc('ritm_space_petugas').set({
+      tanggalMasuk: '2026-12-15',
+      seller: 'Toko Batik Merbabu',
+      resi: 'JNE-99902',
+      resiNorm: 'JNE-99902',
+      remark: '',
+      alasan: 'Barang Double',
+      petugasName: '   ',
+      savedBy: 'cs_1',
+      savedByName: 'Siti Dispatcher',
+      savedAt: serverTs(),
+      batchId: 'batch_invalid_2',
+    })
+  );
+
+  await assertFails(
+    csDb.collection('retur_batches').doc('batch_short_petugas').set({
+      tanggal: '2026-12-15',
+      jumlah: 1,
+      petugasName: 'A',
+      savedBy: 'cs_1',
+      savedAt: serverTs(),
+    })
+  );
+
+  await assertFails(
+    csDb.collection('retur_items').doc('ritm_spoof_uid').set({
+      tanggalMasuk: '2026-12-15',
+      seller: 'Toko Batik Merbabu',
+      resi: 'JNE-99903',
+      resiNorm: 'JNE-99903',
+      remark: '',
+      alasan: 'Barang Double',
+      petugasName: 'Budi Gudang',
+      savedBy: 'admin_1',
+      savedByName: 'Hendra Admin',
+      savedAt: serverTs(),
+      batchId: 'batch_invalid_3',
+    })
+  );
+});
+
+test('31. Retur read/write attempted by kurir & driver -> DENIED across all retur_* collections', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = tsNow();
+    await db.collection('retur_items').doc('ritm_existing').set({
+      tanggalMasuk: '2026-12-15',
+      seller: 'Toko Batik Merbabu',
+      resi: 'JNE-11122',
+      resiNorm: 'JNE-11122',
+      remark: '',
+      alasan: 'Barang Double',
+      petugasName: 'Budi Gudang',
+      savedBy: 'cs_1',
+      savedByName: 'Siti Dispatcher',
+      savedAt: now,
+      batchId: 'batch_existing',
+    });
+    await db.collection('retur_batches').doc('batch_existing').set({
+      tanggal: '2026-12-15',
+      jumlah: 1,
+      petugasName: 'Budi Gudang',
+      savedBy: 'cs_1',
+      savedAt: now,
+    });
+    await db.collection('retur_sellers').doc('sel_1').set({ nama: 'Toko A', aktif: true });
+    await db.collection('retur_reasons').doc('rsn_1').set({ nama: 'Barang Double', aktif: true });
+  });
+
+  const kurirDb = authedDb('kurir_1', 'kurir.andi@gmail.com');
+  const driverDb = authedDb('kurir_2', 'driver.dimas@gmail.com');
+
+  for (const agentDb of [kurirDb, driverDb]) {
+    await assertFails(agentDb.collection('retur_items').doc('ritm_existing').get());
+    await assertFails(agentDb.collection('retur_items').limit(5).get());
+    await assertFails(agentDb.collection('retur_batches').doc('batch_existing').get());
+    await assertFails(agentDb.collection('retur_batches').limit(5).get());
+    await assertFails(agentDb.collection('retur_sellers').doc('sel_1').get());
+    await assertFails(agentDb.collection('retur_sellers').limit(5).get());
+    await assertFails(agentDb.collection('retur_reasons').doc('rsn_1').get());
+    await assertFails(agentDb.collection('retur_reasons').limit(5).get());
+
+    await assertFails(
+      agentDb.collection('retur_items').doc('ritm_kurir_spoof').set({
+        tanggalMasuk: '2026-12-15',
+        seller: 'Toko A',
+        resi: 'JNE-7777',
+        resiNorm: 'JNE-7777',
+        remark: '',
+        alasan: 'Barang Double',
+        petugasName: 'Andi Rider',
+        savedBy: 'kurir_1',
+        savedByName: 'Andi Rider',
+        savedAt: serverTs(),
+        batchId: 'batch_kurir',
+      })
+    );
+  }
+});
+
+test('32. Retur Level Petugas (cs & atasan) cannot update/delete retur_items or create/update retur_sellers & retur_reasons -> DENIED', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = tsNow();
+    await db.collection('retur_items').doc('ritm_lock_test').set({
+      tanggalMasuk: '2026-12-15',
+      seller: 'Toko A',
+      resi: 'JNE-22233',
+      resiNorm: 'JNE-22233',
+      remark: 'Awal',
+      alasan: 'Barang Double',
+      petugasName: 'Budi Gudang',
+      savedBy: 'cs_1',
+      savedByName: 'Siti Dispatcher',
+      savedAt: now,
+      batchId: 'batch_lock_test',
+    });
+    await db.collection('retur_sellers').doc('sel_lock').set({ nama: 'Toko A', aktif: true });
+    await db.collection('retur_reasons').doc('rsn_lock').set({ nama: 'Barang Double', aktif: true });
+  });
+
+  const csDb = authedDb('cs_1', 'cs.pagi@dispatcher.jnesalatiga.local', true);
+  const atasanDb = authedDb('atasan_1', 'atasan.salatiga@gmail.com');
+
+  for (const petugasDb of [csDb, atasanDb]) {
+    await assertFails(
+      petugasDb.collection('retur_items').doc('ritm_lock_test').update({
+        remark: 'Diedit petugas',
+        updatedBy: 'cs_1',
+        updatedAt: serverTs(),
+      })
+    );
+    await assertFails(petugasDb.collection('retur_items').doc('ritm_lock_test').delete());
+    await assertFails(
+      petugasDb.collection('retur_sellers').doc('sel_new').set({
+        nama: 'Seller Baru Ilegal',
+        aktif: true,
+      })
+    );
+    await assertFails(
+      petugasDb.collection('retur_sellers').doc('sel_lock').update({
+        aktif: false,
+      })
+    );
+    await assertFails(
+      petugasDb.collection('retur_reasons').doc('rsn_new').set({
+        nama: 'Alasan Ilegal',
+        aktif: true,
+      })
+    );
+    await assertFails(
+      petugasDb.collection('retur_reasons').doc('rsn_lock').update({
+        aktif: false,
+      })
+    );
+  }
+});
+
+test('33. Retur Level Admin (admin & superadmin): update/delete retur_items and manage retur_sellers/retur_reasons -> ALLOWED', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = tsNow();
+    await db.collection('retur_items').doc('ritm_admin_edit').set({
+      tanggalMasuk: '2026-12-15',
+      seller: 'Toko Awal',
+      resi: 'JNE-33344',
+      resiNorm: 'JNE-33344',
+      remark: 'Sebelum edit',
+      alasan: 'Barang Double',
+      petugasName: 'Budi Gudang',
+      savedBy: 'cs_1',
+      savedByName: 'Siti Dispatcher',
+      savedAt: now,
+      batchId: 'batch_admin_edit',
+    });
+    await db.collection('retur_items').doc('ritm_admin_del').set({
+      tanggalMasuk: '2026-12-15',
+      seller: 'Toko Hapus',
+      resi: 'JNE-44455',
+      resiNorm: 'JNE-44455',
+      remark: '',
+      alasan: 'Barang Double',
+      petugasName: 'Budi Gudang',
+      savedBy: 'cs_1',
+      savedByName: 'Siti Dispatcher',
+      savedAt: now,
+      batchId: 'batch_admin_edit',
+    });
+  });
+
+  const adminDb = authedDb('admin_1', 'admin.salatiga@gmail.com');
+  const superDb = authedDb('super_1', 'jnesala3@gmail.com');
+
+  await assertSucceeds(
+    adminDb.collection('retur_items').doc('ritm_admin_edit').update({
+      seller: 'Toko Revisi Admin',
+      remark: 'Sudah dikoreksi admin',
+      updatedBy: 'admin_1',
+      updatedAt: serverTs(),
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection('retur_sellers').doc('sel_admin_1').set({
+      nama: 'Seller Salatiga',
+      aktif: true,
+      updatedBy: 'admin_1',
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    superDb.collection('retur_sellers').doc('sel_admin_1').update({
+      nama: 'Seller Salatiga Utama',
+      aktif: false,
+      updatedBy: 'super_1',
+      updatedAt: serverTs(),
+    })
+  );
+
+  await assertSucceeds(
+    superDb.collection('retur_reasons').doc('rsn_admin_1').set({
+      nama: 'Alamat Tidak Lengkap',
+      aktif: true,
+      updatedBy: 'super_1',
+      updatedAt: serverTs(),
+    })
+  );
+
+  await assertSucceeds(adminDb.collection('retur_items').doc('ritm_admin_del').delete());
+});
+
+test('34. Retur batches immutable & sellers/reasons cannot be deleted even by admin/superadmin -> DENIED', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = tsNow();
+    await db.collection('retur_batches').doc('batch_immutable').set({
+      tanggal: '2026-12-15',
+      jumlah: 2,
+      petugasName: 'Budi Gudang',
+      savedBy: 'cs_1',
+      savedAt: now,
+    });
+    await db.collection('retur_sellers').doc('sel_keep').set({ nama: 'Toko Keep', aktif: true });
+    await db.collection('retur_reasons').doc('rsn_keep').set({ nama: 'Barang Double', aktif: true });
+  });
+
+  const adminDb = authedDb('admin_1', 'admin.salatiga@gmail.com');
+  const superDb = authedDb('super_1', 'jnesala3@gmail.com');
+
+  for (const mgrDb of [adminDb, superDb]) {
+    await assertFails(
+      mgrDb.collection('retur_batches').doc('batch_immutable').update({
+        jumlah: 10,
+      })
+    );
+    await assertFails(mgrDb.collection('retur_batches').doc('batch_immutable').delete());
+    await assertFails(mgrDb.collection('retur_sellers').doc('sel_keep').delete());
+    await assertFails(mgrDb.collection('retur_reasons').doc('rsn_keep').delete());
+  }
+});
+
 assert.ok(true);
 

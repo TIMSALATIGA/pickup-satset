@@ -220,6 +220,61 @@ export interface ComplaintFollowUp {
   timestamp: Date | null;
 }
 
+export interface ReturItem {
+  id: string;
+  tanggalMasuk: string;
+  seller: string;
+  resi: string;
+  resiNorm: string;
+  remark: string;
+  alasan: string;
+  petugasName: string;
+  savedBy: string;
+  savedByName: string;
+  savedAt: Date | null;
+  batchId: string;
+  updatedBy?: string;
+  updatedAt?: Date | null;
+}
+
+export interface ReturMasterOption {
+  id: string;
+  nama: string;
+  aktif: boolean;
+  updatedBy?: string;
+  updatedAt?: Date | null;
+}
+
+export interface ReturDraftRow {
+  localId: string;
+  tanggalMasuk: string;
+  seller: string;
+  resi: string;
+  resiNorm: string;
+  remark: string;
+  alasan: string;
+  dbMatchTanggal?: string | null;
+}
+
+export const RETUR_LIMITS = {
+  maxBatchItems: 450,
+  petugasMin: 2,
+  petugasMax: 80,
+  sellerMax: 120,
+  resiMin: 2,
+  resiMax: 80,
+  remarkMax: 300,
+  alasanMax: 120,
+  defaultAlasan: 'Barang Double',
+} as const;
+
+export const DEFAULT_RETUR_REASONS = [
+  'Return',
+  'Barang Double',
+  'Cancel Marketplace',
+  'Lain-lain',
+] as const;
+
 export const FIELD_LIMITS = {
   emailMax: 160,
   displayNameMax: 80,
@@ -285,6 +340,45 @@ export function canReopenClosedComplaints(role: UserRole): boolean {
 
 export function canDeleteComplaints(role: UserRole): boolean {
   return role === 'superadmin';
+}
+
+export function canAccessReturFeature(role: UserRole): boolean {
+  return role === 'superadmin' || role === 'atasan' || role === 'admin' || role === 'cs';
+}
+
+export function canManageReturAdmin(role: UserRole): boolean {
+  return role === 'superadmin' || role === 'admin';
+}
+
+export function normalizeResi(raw: string): string {
+  return raw.replace(/\s+/g, '').toUpperCase();
+}
+
+const INDONESIAN_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+] as const;
+
+export function formatReturDateIndonesian(dateKey: string): string {
+  const clean = (dateKey || '').trim();
+  const match = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(clean);
+  if (!match) return clean || '-';
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const monthName = INDONESIAN_MONTHS[monthIdx];
+  if (!monthName || day < 1 || day > 31) return clean;
+  return `${day} ${monthName} ${year}`;
 }
 
 export function usernameToDispatcherEmail(username: string): string {
