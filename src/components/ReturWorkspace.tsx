@@ -9,6 +9,7 @@ import {
   Edit3,
   Eye,
   FilePlus2,
+  FileSpreadsheet,
   PackageMinus,
   Plus,
   Printer,
@@ -22,6 +23,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { downloadExcelXlsx } from '../utils/excelExport';
 import {
   ResiDbMatchInfo,
   checkResiDuplicateInDb,
@@ -75,6 +77,7 @@ interface DuplicateAlertInfo {
 interface BulkDuplicateItem {
   rawResi: string;
   resiNorm: string;
+  remark: string;
   inPasteFirstLine: number | null;
   tableRowNumber: number | null;
   tableSeller?: string;
@@ -106,11 +109,162 @@ interface PrintReportSnapshot {
   }>;
 }
 
-function parseBulkResiTokens(rawText: string): string[] {
-  return rawText
-    .split(/[\r\n,;\t]+/)
+interface ParsedBulkEntry {
+  rawResi: string;
+  remark: string;
+}
+
+interface ParsedBulkClipboardResult {
+  entries: ParsedBulkEntry[];
+  hasTabColumns: boolean;
+  skippedHeader: boolean;
+}
+
+// Parse Excel/Google Sheets TSV clipboard text respecting quoted cells and embedded newlines.
+function parseTsvMatrix(rawText: string): string[][] {
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentCell = '';
+  let inQuotes = false;
+  let cellStarted = false;
+
+  for (let i = 0; i < rawText.length; i++) {
+    const ch = rawText[i];
+
+    if (inQuotes) {
+      if (ch === '"') {
+        if (rawText[i + 1] === '"') {
+          currentCell += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else if (ch === '\r') {
+        if (rawText[i + 1] === '\n') i += 1;
+        currentCell += ' ';
+      } else if (ch === '\n') {
+        currentCell += ' ';
+      } else {
+        currentCell += ch;
+      }
+      continue;
+    }
+
+    if (!cellStarted && currentCell === '' && ch === '"') {
+      inQuotes = true;
+      cellStarted = true;
+      continue;
+    }
+
+    cellStarted = true;
+
+    if (ch === '\t') {
+      currentRow.push(currentCell);
+      currentCell = '';
+      cellStarted = false;
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && rawText[i + 1] === '\n') {
+        i += 1;
+      }
+      currentRow.push(currentCell);
+      rows.push(currentRow);
+      currentRow = [];
+      currentCell = '';
+      cellStarted = false;
+    } else {
+      currentCell += ch;
+    }
+  }
+
+  if (cellStarted || currentCell !== '' || currentRow.length > 0) {
+    currentRow.push(currentCell);
+    rows.push(currentRow);
+  }
+
+  // Trim trailing completely empty rows (Excel appends a final newline)
+  while (
+    rows.length > 0 &&
+    rows[rows.length - 1].every((cell) => cell.trim() === '')
+  ) {
+    rows.pop();
+  }
+
+  return rows;
+}
+
+function isResiHeaderLabel(text: string): boolean {
+  return /^(awb|no\.?\s*resi|resi)$/i.test(text.trim());
+}
+
+function isRemarkHeaderLabel(text: string): boolean {
+  return /^(remark|catatan|keterangan)$/i.test(text.trim());
+}
+
+function parseBulkClipboard(rawText: string): ParsedBulkClipboardResult {
+  const matrix = parseTsvMatrix(rawText);
+  if (matrix.length === 0) {
+    return { entries: [], hasTabColumns: false, skippedHeader: false };
+  }
+
+  const hasTabColumns = matrix.some((cols) => cols.length >= 2);
+  let skippedHeader = false;
+
+  if (hasTabColumns) {
+    const entries: ParsedBulkEntry[] = [];
+    matrix.forEach((cols, idx) => {
+      const colA = (cols[0] ?? '').trim();
+      const colB = (cols[1] ?? '').trim().slice(0, RETUR_LIMITS.remarkMax);
+      if (idx === 0 && isResiHeaderLabel(colA) && (colB === '' || isRemarkHeaderLabel(colB))) {
+        skippedHeader = true;
+        return;
+      }
+      if (colA !== '' || colB !== '') {
+        entries.push({ rawResi: colA, remark: colB });
+      }
+    });
+    return { entries, hasTabColumns: true, skippedHeader };
+  }
+
+  // 1-column list: support newline, comma, or semicolon separation
+  const rawTokens = rawText
+    .split(/[\r\n,;]+/)
     .map((part) => part.trim())
     .filter((part) => part.length > 0);
+
+  if (rawTokens.length >= 2 && isResiHeaderLabel(rawTokens[0])) {
+    rawTokens.shift();
+    skippedHeader = true;
+  }
+
+  return {
+    entries: rawTokens.map((token) => ({ rawResi: token, remark: '' })),
+    hasTabColumns: false,
+    skippedHeader,
+  };
+}
+
+function parseRemarkColumnPaste(rawText: string): {
+  isMultiRow: boolean;
+  values: string[];
+  skippedHeader: boolean;
+} {
+  const matrix = parseTsvMatrix(rawText);
+  if (matrix.length <= 1) {
+    return { isMultiRow: false, values: [], skippedHeader: false };
+  }
+
+  let skippedHeader = false;
+  const values: string[] = [];
+  matrix.forEach((cols, idx) => {
+    const cellVal = (cols[0] ?? '').trim().slice(0, RETUR_LIMITS.remarkMax);
+    if (idx === 0 && isRemarkHeaderLabel(cellVal)) {
+      skippedHeader = true;
+      return;
+    }
+    values.push(cellVal);
+  });
+
+  return { isMultiRow: true, values, skippedHeader };
 }
 
 function playDuplicateWarningBeep(): void {
@@ -379,6 +533,13 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
   const [animatedTotalCount, setAnimatedTotalCount] = useState<number>(initialDraft.rows.length);
   const [enteringRowDelays, setEnteringRowDelays] = useState<Record<string, number>>({});
   const [exitingRowIds, setExitingRowIds] = useState<Record<string, boolean>>({});
+  const [inlineEditableResiIds, setInlineEditableResiIds] = useState<Record<string, boolean>>(() => {
+    const map: Record<string, boolean> = {};
+    for (const r of initialDraft.rows) {
+      if (!r.resi.trim()) map[r.localId] = true;
+    }
+    return map;
+  });
   const [scanFlashKind, setScanFlashKind] = useState<'success' | 'duplicate' | null>(null);
 
   const resiInputRef = useRef<HTMLInputElement | null>(null);
@@ -547,9 +708,17 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     }
   }, [antiDoubleSound]);
 
-  const parsedBulkPreviewTokens = useMemo(
-    () => parseBulkResiTokens(bulkPasteText),
+  const parsedBulkPreview = useMemo(
+    () => parseBulkClipboard(bulkPasteText),
     [bulkPasteText]
+  );
+
+  const parsedBulkMissingResiCount = useMemo(
+    () =>
+      parsedBulkPreview.entries.filter(
+        (entry) => entry.rawResi.trim() === '' && entry.remark.trim() !== ''
+      ).length,
+    [parsedBulkPreview.entries]
   );
 
   // Instant in-memory + debounced Firestore lookup while typing or scanning resi
@@ -640,14 +809,25 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     [draftRows, tableResiCounts]
   );
 
+  const missingResiCount = useMemo(
+    () =>
+      draftRows.filter(
+        (r) => !r.resi.trim() || (r.resiNorm || '').length < RETUR_LIMITS.resiMin
+      ).length,
+    [draftRows]
+  );
+
   const actionDisabledReason = useMemo(() => {
     if (!isPetugasValid) return petugasInvalidReason;
     if (draftRows.length === 0) return 'Belum ada no. resi di tabel laporan.';
+    if (missingResiCount > 0) {
+      return `Masih ada ${missingResiCount} baris dengan No. Resi kosong — harap cek dan lengkapi di tabel.`;
+    }
     if (draftRows.length > RETUR_LIMITS.maxBatchItems) {
       return `Jumlah resi (${draftRows.length}) melebihi batas maksimal ${RETUR_LIMITS.maxBatchItems} resi per sesi simpan.`;
     }
     return '';
-  }, [isPetugasValid, petugasInvalidReason, draftRows.length]);
+  }, [isPetugasValid, petugasInvalidReason, draftRows.length, missingResiCount]);
 
   const validateBeforeAddResi = (): string => {
     if (!isPetugasValid) return petugasInvalidReason;
@@ -810,7 +990,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
   };
 
   const handleBulkProcessResis = async (
-    rawTokens: string[],
+    rawEntries: ParsedBulkEntry[],
     closeBulkPanelOnDone = false
   ) => {
     if (processingBulk || submittingResi) return;
@@ -826,31 +1006,56 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       return;
     }
 
-    const cleanedTokens = rawTokens.map((t) => t.trim()).filter((t) => t.length > 0);
-    if (cleanedTokens.length === 0) {
-      setInputError('Tidak ada No. Resi yang ditemukan untuk dimasukkan.');
+    const cleanedEntries = rawEntries
+      .map((entry) => ({
+        rawResi: entry.rawResi.trim(),
+        remark: entry.remark.trim().slice(0, RETUR_LIMITS.remarkMax),
+      }))
+      .filter((entry) => entry.rawResi.length > 0 || entry.remark.length > 0);
+
+    if (cleanedEntries.length === 0) {
+      setInputError('Tidak ada data No. Resi atau Remark yang ditemukan untuk dimasukkan.');
       return;
     }
 
-    const validTokens: Array<{ rawResi: string; resiNorm: string; pasteLine: number }> = [];
+    type ValidBulkToken =
+      | { kind: 'missing_resi'; remark: string; pasteLine: number }
+      | { kind: 'resi'; rawResi: string; resiNorm: string; remark: string; pasteLine: number };
+
+    const validTokens: ValidBulkToken[] = [];
     let invalidCount = 0;
 
-    cleanedTokens.forEach((rawResi, idx) => {
-      const resiNorm = normalizeResi(rawResi);
+    cleanedEntries.forEach((entry, idx) => {
+      if (entry.rawResi === '') {
+        validTokens.push({
+          kind: 'missing_resi',
+          remark: entry.remark,
+          pasteLine: idx + 1,
+        });
+        return;
+      }
+
+      const resiNorm = normalizeResi(entry.rawResi);
       if (
         resiNorm.length < RETUR_LIMITS.resiMin ||
-        rawResi.length > RETUR_LIMITS.resiMax ||
+        entry.rawResi.length > RETUR_LIMITS.resiMax ||
         resiNorm.length > RETUR_LIMITS.resiMax
       ) {
         invalidCount += 1;
         return;
       }
-      validTokens.push({ rawResi, resiNorm, pasteLine: idx + 1 });
+      validTokens.push({
+        kind: 'resi',
+        rawResi: entry.rawResi,
+        resiNorm,
+        remark: entry.remark,
+        pasteLine: idx + 1,
+      });
     });
 
     if (validTokens.length === 0) {
       setInputError(
-        `Tidak ada No. Resi yang valid (panjang resi harus ${RETUR_LIMITS.resiMin}-${RETUR_LIMITS.resiMax} karakter).`
+        `Tidak ada baris yang valid (panjang resi harus ${RETUR_LIMITS.resiMin}-${RETUR_LIMITS.resiMax} karakter).`
       );
       return;
     }
@@ -883,6 +1088,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     const missingDbNorms = Array.from(
       new Set(
         validTokens
+          .filter((t): t is Extract<ValidBulkToken, { kind: 'resi' }> => t.kind === 'resi')
           .map((t) => t.resiNorm)
           .filter((norm) => !memDbMap.has(norm))
       )
@@ -907,10 +1113,25 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     }
 
     const seenInPaste = new Map<string, number>();
-    const cleanCandidates: Array<{ rawResi: string; resiNorm: string }> = [];
+    const cleanCandidates: Array<{
+      rawResi: string;
+      resiNorm: string;
+      remark: string;
+      isMissingResi: boolean;
+    }> = [];
     const duplicateItems: BulkDuplicateItem[] = [];
 
     for (const token of validTokens) {
+      if (token.kind === 'missing_resi') {
+        cleanCandidates.push({
+          rawResi: '',
+          resiNorm: '',
+          remark: token.remark,
+          isMissingResi: true,
+        });
+        continue;
+      }
+
       const inPasteFirstLine = seenInPaste.get(token.resiNorm) ?? null;
       const tableMatch = tableMap.get(token.resiNorm) ?? null;
       const dbMatch = memDbMap.get(token.resiNorm) ?? remoteDbMap[token.resiNorm] ?? null;
@@ -923,6 +1144,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
         duplicateItems.push({
           rawResi: token.rawResi,
           resiNorm: token.resiNorm,
+          remark: token.remark,
           inPasteFirstLine,
           tableRowNumber: tableMatch ? tableMatch.rowNumber : null,
           tableSeller: tableMatch?.seller,
@@ -934,6 +1156,8 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
         cleanCandidates.push({
           rawResi: token.rawResi,
           resiNorm: token.resiNorm,
+          remark: token.remark,
+          isMissingResi: false,
         });
       }
     }
@@ -942,46 +1166,86 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     const itemsToInsert = cleanCandidates.slice(0, remainingSlots);
     const skippedDueToCap = cleanCandidates.length - itemsToInsert.length;
 
+    let insertedNormalCount = 0;
+    let insertedMissingResiCount = 0;
+    let insertedWithRemarkCount = 0;
+
     if (itemsToInsert.length > 0) {
-      const newRows: ReturDraftRow[] = itemsToInsert.map((item) => ({
-        localId: makeLocalRowId(),
-        tanggalMasuk: activeTanggal,
-        seller: activeSeller,
-        resi: item.rawResi,
-        resiNorm: item.resiNorm,
-        remark: '',
-        alasan: activeAlasan,
-        dbMatchTanggal: null,
-      }));
+      const newMissingEditableIds: Record<string, boolean> = {};
+      const newRows: ReturDraftRow[] = itemsToInsert.map((item) => {
+        const localId = makeLocalRowId();
+        if (item.isMissingResi) {
+          insertedMissingResiCount += 1;
+          newMissingEditableIds[localId] = true;
+        } else {
+          insertedNormalCount += 1;
+        }
+        if (item.remark) {
+          insertedWithRemarkCount += 1;
+        }
+        return {
+          localId,
+          tanggalMasuk: activeTanggal,
+          seller: activeSeller,
+          resi: item.rawResi,
+          resiNorm: item.resiNorm,
+          remark: item.remark,
+          alasan: activeAlasan,
+          dbMatchTanggal: null,
+        };
+      });
+
+      if (Object.keys(newMissingEditableIds).length > 0) {
+        setInlineEditableResiIds((prev) => ({ ...prev, ...newMissingEditableIds }));
+      }
       setDraftRows((prev) => [...prev, ...newRows]);
       markEnteringRows(newRows.map((r) => r.localId));
     }
 
     const errorNotes: string[] = [];
     if (dbCheckWarning) errorNotes.push(dbCheckWarning);
+    if (insertedMissingResiCount > 0) {
+      errorNotes.push(
+        `Perhatian: ${insertedMissingResiCount} baris memiliki Remark tanpa No. Resi (kemungkinan lupa diisi di Excel). Baris tetap dimasukkan dengan No. Resi kosong — harap cek dan lengkapi di tabel.`
+      );
+    }
     if (invalidCount > 0) {
       errorNotes.push(`${invalidCount} baris dilewati karena panjang resi tidak valid.`);
     }
     if (skippedDueToCap > 0) {
       errorNotes.push(
-        `${skippedDueToCap} resi tidak ditambahkan karena batas maksimal ${RETUR_LIMITS.maxBatchItems} resi per sesi simpan.`
+        `${skippedDueToCap} baris tidak ditambahkan karena batas maksimal ${RETUR_LIMITS.maxBatchItems} resi per sesi simpan.`
       );
     }
     if (errorNotes.length > 0) {
       setInputError(errorNotes.join(' '));
     }
 
-    if (itemsToInsert.length > 0) {
+    if (insertedNormalCount > 0) {
       setInputSuccess(
-        `${itemsToInsert.length} resi untuk seller "${activeSeller}" berhasil ditambahkan ke tabel.`
+        insertedWithRemarkCount > 0
+          ? `${insertedNormalCount} resi + Remark untuk seller "${activeSeller}" berhasil ditambahkan ke tabel.`
+          : `${insertedNormalCount} resi untuk seller "${activeSeller}" berhasil ditambahkan ke tabel.`
+      );
+    } else if (insertedMissingResiCount > 0 && errorNotes.length === 0) {
+      setInputSuccess(
+        `${insertedMissingResiCount} baris dengan Remark tanpa No. Resi dimasukkan ke tabel untuk dicek.`
       );
     }
 
-    if (duplicateItems.length > 0) {
+    if (duplicateItems.length > 0 || insertedMissingResiCount > 0) {
       if (antiDoubleSound) {
         playDuplicateWarningBeep();
       }
       triggerScanFlash('duplicate');
+    } else if (insertedNormalCount > 0) {
+      if (antiDoubleSound) {
+        playSuccessEntryBeep();
+      }
+      triggerScanFlash('success');
+    }
+
+    if (duplicateItems.length > 0) {
       setBulkDuplicateAlert({
         tanggalMasuk: activeTanggal,
         seller: activeSeller,
@@ -989,11 +1253,6 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
         addedCount: itemsToInsert.length,
         items: duplicateItems,
       });
-    } else if (itemsToInsert.length > 0) {
-      if (antiDoubleSound) {
-        playSuccessEntryBeep();
-      }
-      triggerScanFlash('success');
     }
 
     setResiInput('');
@@ -1002,17 +1261,19 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       setBulkPasteText('');
     }
     window.requestAnimationFrame(() => {
-      resiInputRef.current?.focus();
+      if (insertedMissingResiCount === 0) {
+        resiInputRef.current?.focus();
+      }
     });
   };
 
   const handleResiPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
     const pastedText = e.clipboardData.getData('text');
     if (!pastedText) return;
-    const tokens = parseBulkResiTokens(pastedText);
-    if (tokens.length >= 2) {
+    const parsed = parseBulkClipboard(pastedText);
+    if (parsed.entries.length >= 2 || (parsed.entries.length === 1 && parsed.hasTabColumns)) {
       e.preventDefault();
-      void handleBulkProcessResis(tokens, false);
+      void handleBulkProcessResis(parsed.entries, false);
     }
   };
 
@@ -1056,7 +1317,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       seller: bulkDuplicateAlert.seller,
       resi: item.rawResi,
       resiNorm: item.resiNorm,
-      remark: '',
+      remark: item.remark,
       alasan: bulkDuplicateAlert.alasan,
       dbMatchTanggal: item.dbMatchTanggal ?? null,
     }));
@@ -1088,15 +1349,147 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     );
   };
 
+  const handleRemarkCellPaste = (
+    startIndex: number,
+    e: React.ClipboardEvent<HTMLInputElement>
+  ) => {
+    const pastedText = e.clipboardData.getData('text');
+    if (!pastedText) return;
+    const parsed = parseRemarkColumnPaste(pastedText);
+    if (!parsed.isMultiRow || parsed.values.length === 0) return;
+
+    e.preventDefault();
+    setInputError('');
+    setInputSuccess('');
+
+    const availableRows = Math.max(0, draftRows.length - startIndex);
+    const applyCount = Math.min(parsed.values.length, availableRows);
+    const overflowCount = parsed.values.length - applyCount;
+
+    setDraftRows((prev) =>
+      prev.map((row, idx) => {
+        if (idx < startIndex || idx >= startIndex + applyCount) return row;
+        return {
+          ...row,
+          remark: parsed.values[idx - startIndex],
+        };
+      })
+    );
+
+    if (overflowCount > 0) {
+      setInputError(
+        `${applyCount} remark berhasil ditempel mulai Baris #${startIndex + 1}, namun ${overflowCount} baris remark lainnya tidak tertempel karena melebihi sisa baris di tabel.`
+      );
+    } else {
+      setInputSuccess(
+        `${applyCount} remark berhasil ditempel berurutan mulai Baris #${startIndex + 1}.`
+      );
+    }
+  };
+
+  const handleUpdateDraftResi = (localId: string, value: string) => {
+    const sliced = value.slice(0, RETUR_LIMITS.resiMax);
+    const resiNorm = normalizeResi(sliced);
+    const memMatch =
+      resiNorm.length >= RETUR_LIMITS.resiMin
+        ? dbItems.find((item) => (item.resiNorm || normalizeResi(item.resi)) === resiNorm)
+        : undefined;
+
+    setDraftRows((prev) =>
+      prev.map((row) =>
+        row.localId === localId
+          ? {
+              ...row,
+              resi: sliced,
+              resiNorm,
+              dbMatchTanggal: memMatch ? memMatch.tanggalMasuk || '' : null,
+            }
+          : row
+      )
+    );
+  };
+
+  const handleVerifyDraftResiBlur = async (localId: string) => {
+    const target = draftRows.find((r) => r.localId === localId);
+    if (!target) return;
+
+    const cleanResi = target.resi.trim();
+    const resiNorm = normalizeResi(cleanResi);
+    if (!cleanResi || resiNorm.length < RETUR_LIMITS.resiMin) {
+      return;
+    }
+
+    const otherTableDup = draftRows.some(
+      (r) =>
+        r.localId !== localId &&
+        (r.resiNorm || normalizeResi(r.resi)) === resiNorm
+    );
+
+    let dbMatchTanggal = target.dbMatchTanggal ?? null;
+    if (dbMatchTanggal === null) {
+      const memMatch = dbItems.find(
+        (item) => (item.resiNorm || normalizeResi(item.resi)) === resiNorm
+      );
+      if (memMatch) {
+        dbMatchTanggal = memMatch.tanggalMasuk || '';
+      } else {
+        try {
+          const res = await checkResiDuplicateInDb(resiNorm);
+          if (res.exists) {
+            dbMatchTanggal = res.tanggalMasuk || '';
+          }
+        } catch {
+          // Non-fatal; save check will re-verify
+        }
+      }
+    }
+
+    setDraftRows((prev) =>
+      prev.map((row) =>
+        row.localId === localId
+          ? { ...row, resi: cleanResi, resiNorm, dbMatchTanggal }
+          : row
+      )
+    );
+    setInlineEditableResiIds((prev) => {
+      if (!prev[localId]) return prev;
+      const next = { ...prev };
+      delete next[localId];
+      return next;
+    });
+
+    if (otherTableDup || dbMatchTanggal !== null) {
+      if (antiDoubleSound) {
+        playDuplicateWarningBeep();
+      }
+      triggerScanFlash('duplicate');
+      onNotify(
+        `Perhatian: No. Resi ${cleanResi} terdeteksi dobel (${
+          otherTableDup ? 'ada di tabel ini' : 'sudah ada di database'
+        }).`
+      );
+    }
+  };
+
   const handleRemoveDraftRow = (localId: string) => {
     if (exitingRowIds[localId]) return;
     setInputError('');
+    const clearInlineFlag = () => {
+      setInlineEditableResiIds((prev) => {
+        if (!prev[localId]) return prev;
+        const next = { ...prev };
+        delete next[localId];
+        return next;
+      });
+    };
     if (isMotionReduced()) {
+      clearInlineFlag();
       setDraftRows((prev) => prev.filter((row) => row.localId !== localId));
       return;
     }
     setExitingRowIds((prev) => ({ ...prev, [localId]: true }));
     window.setTimeout(() => {
+      clearInlineFlag();
       setDraftRows((prev) => prev.filter((row) => row.localId !== localId));
       setExitingRowIds((prev) => {
         const next = { ...prev };
@@ -1114,14 +1507,16 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     }
     for (let i = 0; i < draftRows.length; i++) {
       const r = draftRows[i];
+      if (!r.resi.trim() || !r.resiNorm || r.resiNorm.length < RETUR_LIMITS.resiMin) {
+        return `Baris #${i + 1}: No. Resi masih kosong / tidak valid${
+          r.remark.trim() ? ` (Remark: ${r.remark.trim()})` : ''
+        }. Lengkapi No. Resi atau hapus baris tersebut.`;
+      }
       if (!r.seller.trim()) {
         return `Baris #${i + 1} (${r.resi}): Nama seller tidak boleh kosong.`;
       }
       if (!r.alasan.trim() || r.alasan.trim().length < 2) {
         return `Baris #${i + 1} (${r.resi}): Alasan pengembalian tidak boleh kosong.`;
-      }
-      if (!r.resiNorm || r.resiNorm.length < RETUR_LIMITS.resiMin) {
-        return `Baris #${i + 1}: No. Resi tidak valid.`;
       }
     }
     return '';
@@ -1130,6 +1525,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
   const handleConfirmClearDraft = () => {
     const clearedCount = draftRows.length;
     setDraftRows([]);
+    setInlineEditableResiIds({});
     setDuplicateAlert(null);
     setBulkDuplicateAlert(null);
     setInputError('');
@@ -1261,6 +1657,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
   // --- Sub-Tab 2: Database View & Actions ---
   const [dbViewMode, setDbViewMode] = useState<'items' | 'batches'>('items');
   const [loadingReprintBatchId, setLoadingReprintBatchId] = useState<string | null>(null);
+  const [downloadingExcelBatchId, setDownloadingExcelBatchId] = useState<string | null>(null);
 
   const [editItem, setEditItem] = useState<ReturItem | null>(null);
   const [editTanggal, setEditTanggal] = useState('');
@@ -1458,6 +1855,103 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     } finally {
       setLoadingReprintBatchId(null);
     }
+  };
+
+  const handleDownloadBatchExcel = async (batchId: string) => {
+    const cleanId = batchId.trim();
+    if (!cleanId) return;
+    setDbActionError('');
+    setDownloadingExcelBatchId(cleanId);
+    try {
+      let items = await getReturItemsByBatchId(cleanId);
+      if (items.length === 0) {
+        items = dbItems.filter((item) => item.batchId === cleanId);
+      }
+      if (items.length === 0) {
+        setDbActionError(
+          `Tidak ditemukan data resi untuk No. Laporan "${cleanId}". Pastikan nomor penanda benar.`
+        );
+        return;
+      }
+
+      downloadExcelXlsx({
+        filename: `laporan-retur-${cleanId}.xlsx`,
+        sheetName: cleanId,
+        headers: [
+          'No',
+          'No. Laporan',
+          'Tanggal Masuk',
+          'Nama Seller',
+          'No. Resi',
+          'Remark',
+          'Alasan Pengembalian',
+          'Nama Petugas',
+          'Disimpan Oleh',
+          'Waktu Simpan',
+        ],
+        rows: items.map((item, idx) => [
+          idx + 1,
+          item.batchId,
+          formatReturDateIndonesian(item.tanggalMasuk),
+          item.seller,
+          item.resi,
+          item.remark,
+          item.alasan,
+          item.petugasName,
+          item.savedByName,
+          formatDateTimeId(item.savedAt),
+        ]),
+      });
+      onNotify(`File Excel untuk laporan ${cleanId} (${items.length} resi) berhasil diunduh.`);
+    } catch (err) {
+      setDbActionError(
+        err instanceof Error
+          ? err.message
+          : `Gagal mengunduh Excel untuk laporan ${cleanId}.`
+      );
+    } finally {
+      setDownloadingExcelBatchId(null);
+    }
+  };
+
+  const handleDownloadBatchesExcel = () => {
+    if (filteredDatabaseItems.length === 0) return;
+    const sorted = [...filteredDatabaseItems].sort((a, b) => {
+      const timeDiff = (b.savedAt?.getTime() || 0) - (a.savedAt?.getTime() || 0);
+      if (timeDiff !== 0) return timeDiff;
+      return a.batchId.localeCompare(b.batchId);
+    });
+    downloadExcelXlsx({
+      filename: `rekap-laporan-retur-${getTodayDateKey()}.xlsx`,
+      sheetName: 'Rekap Per No Laporan',
+      headers: [
+        'No',
+        'No. Laporan',
+        'Tanggal Masuk',
+        'Nama Seller',
+        'No. Resi',
+        'Remark',
+        'Alasan Pengembalian',
+        'Nama Petugas',
+        'Disimpan Oleh',
+        'Waktu Simpan',
+      ],
+      rows: sorted.map((item, idx) => [
+        idx + 1,
+        item.batchId,
+        formatReturDateIndonesian(item.tanggalMasuk),
+        item.seller,
+        item.resi,
+        item.remark,
+        item.alasan,
+        item.petugasName,
+        item.savedByName,
+        formatDateTimeId(item.savedAt),
+      ]),
+    });
+    onNotify(
+      `File Excel (${groupedDatabaseBatches.length} laporan / ${sorted.length} resi) berhasil diunduh.`
+    );
   };
 
   const handleDownloadCsv = () => {
@@ -2103,7 +2597,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     placeholder={
                       !isPetugasValid
                         ? 'Isi Nama Petugas terlebih dahulu'
-                        : 'Scan, ketik, atau paste daftar resi dari Excel lalu Enter...'
+                        : 'Scan, ketik, atau paste resi / 2 kolom Excel (AWB + Remark)...'
                     }
                     className={`ui-field-focus flex-1 rounded-xl border px-4 py-3.5 text-base sm:text-lg font-mono tracking-wide focus:outline-none focus:ring-2 ${
                       !isPetugasValid
@@ -2172,18 +2666,18 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                       ? 'Isi Nama Petugas terlebih dahulu agar kolom No. Resi aktif.'
                       : isPetugasValid && typedResiNorm.length >= RETUR_LIMITS.resiMin
                         ? 'Siap ditambahkan — tekan Enter untuk memasukkan ke tabel.'
-                        : 'Tekan Enter setelah scan/ketik resi, atau paste langsung daftar resi menurun dari Excel. Fokus otomatis kembali ke kolom ini.'}
+                        : 'Tekan Enter setelah scan/ketik resi, atau paste daftar 1 kolom (AWB) / 2 kolom (AWB + Remark) langsung dari Excel.'}
                   </p>
                 )}
               </form>
 
-              {/* Bulk Paste Drawer / Panel (for mobile or previewing Excel list) */}
+              {/* Bulk Paste Drawer / Panel (1-column AWB or 2-column AWB + Remark from Excel) */}
               {bulkPasteOpen && isPetugasValid && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
                     <div>
                       <h3 className="text-xs font-bold text-[#0F3D4C]">
-                        Tempel Daftar Resi dari Excel (1 Resi per Baris)
+                        Tempel Daftar Resi dari Excel (1 Kolom Resi atau 2 Kolom AWB + Remark)
                       </h3>
                       <p className="text-[11px] text-slate-600">
                         Menggunakan Seller: <strong>{seller.trim() || '-'}</strong> · Alasan:{' '}
@@ -2191,9 +2685,17 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                         <strong>{formatReturDateIndonesian(tanggalMasuk)}</strong>
                       </p>
                     </div>
-                    <span className="text-xs font-semibold text-[#0F3D4C] tabular-nums">
-                      {parsedBulkPreviewTokens.length} resi terbaca
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-semibold tabular-nums">
+                      <span className="text-[#0F3D4C]">
+                        {parsedBulkPreview.entries.length} baris terbaca
+                        {parsedBulkPreview.hasTabColumns ? ' (AWB + Remark)' : ''}
+                      </span>
+                      {parsedBulkMissingResiCount > 0 && (
+                        <span className="text-amber-700">
+                          · {parsedBulkMissingResiCount} tanpa No. Resi
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <textarea
@@ -2201,7 +2703,9 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     rows={5}
                     value={bulkPasteText}
                     onChange={(e) => setBulkPasteText(e.target.value)}
-                    placeholder={'Tempel daftar resi di sini...\nContoh:\nJP1234567890\nJP1234567891\nJP1234567892'}
+                    placeholder={
+                      'Tempel 1 kolom resi atau copy langsung 2 kolom (AWB & Remark) dari Excel...\nContoh:\nSRGEC21239802026\t11217000\nCM08907787107\t80514305'
+                    }
                     className="ui-field-focus w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-mono text-slate-900 focus:border-[#0F3D4C] focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/20"
                   />
 
@@ -2219,14 +2723,14 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={processingBulk || parsedBulkPreviewTokens.length === 0}
-                      onClick={() => void handleBulkProcessResis(parsedBulkPreviewTokens, true)}
+                      disabled={processingBulk || parsedBulkPreview.entries.length === 0}
+                      onClick={() => void handleBulkProcessResis(parsedBulkPreview.entries, true)}
                       className="ui-btn-interactive inline-flex items-center gap-1.5 rounded-lg bg-[#0F3D4C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A2C37] disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       {processingBulk
                         ? 'Memeriksa & Memasukkan...'
-                        : `Masukkan ${parsedBulkPreviewTokens.length} Resi ke Tabel`}
+                        : `Masukkan ${parsedBulkPreview.entries.length} Baris ke Tabel`}
                     </button>
                   </div>
                 </div>
@@ -2332,9 +2836,16 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                               key={`${item.resiNorm}_${idx}`}
                               className="px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-[11px]"
                             >
-                              <span className="font-mono font-bold text-slate-900">
-                                {item.rawResi}
-                              </span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono font-bold text-slate-900">
+                                  {item.rawResi}
+                                </span>
+                                {item.remark && (
+                                  <span className="text-slate-600">
+                                    (Remark: {item.remark})
+                                  </span>
+                                )}
+                              </div>
                               <span className="text-[#C83232] font-medium">
                                 {reasons.join(' · ')}
                               </span>
@@ -2377,6 +2888,11 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                   {(tableDuplicateCount > 0 || dbDuplicateCount > 0) && (
                     <p className="text-xs font-semibold text-[#C83232] mt-0.5">
                       Peringatan dobel: {tableDuplicateCount} resi dobel di tabel ini · {dbDuplicateCount} resi sudah pernah ada di database.
+                    </p>
+                  )}
+                  {missingResiCount > 0 && (
+                    <p className="text-xs font-semibold text-amber-700 mt-0.5">
+                      Peringatan: {missingResiCount} baris belum ada No. Resi — harap cek dan lengkapi sebelum Simpan &amp; Cetak.
                     </p>
                   )}
                 </div>
@@ -2442,7 +2958,12 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                         <th className="px-3.5 py-3">Tanggal Masuk</th>
                         <th className="px-3.5 py-3">Nama Seller</th>
                         <th className="px-3.5 py-3">No. Resi</th>
-                        <th className="px-3.5 py-3 min-w-[200px]">Remark</th>
+                        <th className="px-3.5 py-3 min-w-[200px]">
+                          Remark{' '}
+                          <span className="font-normal normal-case text-slate-400">
+                            (bisa paste banyak)
+                          </span>
+                        </th>
                         <th className="px-3.5 py-3">Alasan Pengembalian</th>
                         <th className="px-3.5 py-3">Status</th>
                         <th className="px-3.5 py-3 text-right w-24">Aksi</th>
@@ -2450,14 +2971,22 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-xs">
                       {draftRows.map((row, idx) => {
-                        const isTableDup = (tableResiCounts[row.resiNorm] || 0) > 1;
+                        const isMissingResi =
+                          !row.resi.trim() || (row.resiNorm || '').length < RETUR_LIMITS.resiMin;
+                        const isInlineEditableResi =
+                          isMissingResi || Boolean(inlineEditableResiIds[row.localId]);
+                        const isTableDup =
+                          !isMissingResi && (tableResiCounts[row.resiNorm] || 0) > 1;
                         const isDbDup =
-                          row.dbMatchTanggal !== null && row.dbMatchTanggal !== undefined;
+                          !isMissingResi &&
+                          row.dbMatchTanggal !== null &&
+                          row.dbMatchTanggal !== undefined;
                         const isDup = isTableDup || isDbDup;
                         const dbDateText = row.dbMatchTanggal
                           ? formatReturDateIndonesian(row.dbMatchTanggal)
                           : 'tanggal tersimpan';
                         const statusParts: string[] = [];
+                        if (isMissingResi) statusParts.push('No. Resi kosong — cek & lengkapi');
                         if (isTableDup) statusParts.push('Dobel di tabel ini');
                         if (isDbDup) statusParts.push(`Sudah ada di database (${dbDateText})`);
                         const statusText =
@@ -2476,9 +3005,11 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                                 : undefined
                             }
                             className={`${
-                              isDup
-                                ? 'bg-red-50 text-red-950'
-                                : 'bg-white hover:bg-slate-50/70'
+                              isMissingResi
+                                ? 'bg-amber-50 text-amber-950'
+                                : isDup
+                                  ? 'bg-red-50 text-red-950'
+                                  : 'bg-white hover:bg-slate-50/70'
                             } ${isExiting ? 'ui-row-exit' : isEntering ? 'ui-row-enter' : ''}`}
                           >
                             <td className="px-3.5 py-2.5 font-semibold tabular-nums text-slate-700">
@@ -2490,19 +3021,45 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                             <td className="px-3.5 py-2.5 font-medium text-slate-900">
                               {row.seller}
                             </td>
-                            <td className="px-3.5 py-2.5 font-mono font-bold text-slate-900 whitespace-nowrap">
-                              {row.resi}
+                            <td className="px-3.5 py-2 font-mono font-bold text-slate-900 whitespace-nowrap">
+                              {isInlineEditableResi ? (
+                                <input
+                                  type="text"
+                                  value={row.resi}
+                                  maxLength={RETUR_LIMITS.resiMax}
+                                  onChange={(e) =>
+                                    handleUpdateDraftResi(row.localId, e.target.value)
+                                  }
+                                  onBlur={() => void handleVerifyDraftResiBlur(row.localId)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      e.currentTarget.blur();
+                                    }
+                                  }}
+                                  placeholder="Isi / scan no. resi..."
+                                  aria-label={`No. Resi baris ${idx + 1}`}
+                                  className={`ui-field-focus w-44 rounded-lg border bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 ${
+                                    isMissingResi
+                                      ? 'border-amber-400 focus:border-amber-600 focus:ring-amber-400/25'
+                                      : 'border-slate-300 focus:border-[#0F3D4C] focus:ring-[#0F3D4C]/15'
+                                  }`}
+                                />
+                              ) : (
+                                row.resi
+                              )}
                             </td>
                             <td className="px-3.5 py-2">
                               <input
                                 type="text"
                                 value={row.remark}
                                 maxLength={RETUR_LIMITS.remarkMax}
+                                onPaste={(e) => handleRemarkCellPaste(idx, e)}
                                 onChange={(e) =>
                                   handleUpdateDraftRemark(row.localId, e.target.value)
                                 }
-                                placeholder="Catatan opsional..."
-                                aria-label={`Remark untuk resi ${row.resi}`}
+                                placeholder="Catatan / paste banyak..."
+                                aria-label={`Remark untuk resi ${row.resi || `baris ${idx + 1}`}`}
                                 className="ui-field-focus w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/15"
                               />
                             </td>
@@ -2512,9 +3069,11 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                             <td className="px-3.5 py-2.5">
                               <span
                                 className={
-                                  isDup
-                                    ? 'font-bold text-[#C83232]'
-                                    : 'font-medium text-emerald-700'
+                                  isMissingResi
+                                    ? 'font-bold text-amber-800'
+                                    : isDup
+                                      ? 'font-bold text-[#C83232]'
+                                      : 'font-medium text-emerald-700'
                                 }
                               >
                                 {statusText}
@@ -2912,59 +3471,88 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                   )}
                 </div>
               ) : dbViewMode === 'batches' ? (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse min-w-[780px]">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                        <th className="px-3.5 py-3">No. Laporan</th>
-                        <th className="px-3.5 py-3">Waktu Simpan</th>
-                        <th className="px-3.5 py-3">Nama Petugas</th>
-                        <th className="px-3.5 py-3">Seller</th>
-                        <th className="px-3.5 py-3">Total Paket</th>
-                        <th className="px-3.5 py-3 text-right">Cetak Ulang</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 text-xs">
-                      {groupedDatabaseBatches.map((batch) => {
-                        const sellerSummary =
-                          batch.sellers.length <= 1
-                            ? batch.sellers[0] || '-'
-                            : `${batch.sellers[0]} (+${batch.sellers.length - 1} lainnya)`;
-                        const isLoadingThis = loadingReprintBatchId === batch.batchId;
-                        return (
-                          <tr key={batch.batchId} className="hover:bg-slate-50/70">
-                            <td className="px-3.5 py-3 font-mono font-bold text-[#0F3D4C] whitespace-nowrap">
-                              {batch.batchId}
-                            </td>
-                            <td className="px-3.5 py-3 text-slate-600 whitespace-nowrap">
-                              <div className="font-medium text-slate-800">{batch.savedByName}</div>
-                              <div className="text-[11px] text-slate-500 tabular-nums">
-                                {formatDateTimeId(batch.savedAt)}
-                              </div>
-                            </td>
-                            <td className="px-3.5 py-3 font-medium text-slate-900">
-                              {batch.petugasName}
-                            </td>
-                            <td className="px-3.5 py-3 text-slate-800">{sellerSummary}</td>
-                            <td className="px-3.5 py-3 font-bold text-[#0F3D4C] tabular-nums whitespace-nowrap">
-                              {batch.count} resi
-                            </td>
-                            <td className="px-3.5 py-3 text-right whitespace-nowrap">
-                              <button
-                                type="button"
-                                disabled={loadingReprintBatchId !== null}
-                                onClick={() => void handleOpenReprintBatch(batch.batchId)}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F3D4C] bg-white px-3 py-1.5 text-[11px] font-bold text-[#0F3D4C] hover:bg-slate-50 disabled:opacity-60"
-                              >
-                                <Printer className="w-3.5 h-3.5" />
-                                {isLoadingThis ? 'Memuat...' : 'Cetak Ulang'}
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                <div>
+                  <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-slate-600 tabular-nums">
+                      Menampilkan <strong className="text-[#0F3D4C]">{groupedDatabaseBatches.length}</strong> nomor laporan ({filteredDatabaseItems.length} resi)
+                    </span>
+                    <button
+                      type="button"
+                      disabled={filteredDatabaseItems.length === 0}
+                      onClick={handleDownloadBatchesExcel}
+                      className="ui-btn-interactive inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      Download Excel ({groupedDatabaseBatches.length} Laporan)
+                    </button>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse min-w-[820px]">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                          <th className="px-3.5 py-3">No. Laporan</th>
+                          <th className="px-3.5 py-3">Waktu Simpan</th>
+                          <th className="px-3.5 py-3">Nama Petugas</th>
+                          <th className="px-3.5 py-3">Seller</th>
+                          <th className="px-3.5 py-3">Total Paket</th>
+                          <th className="px-3.5 py-3 text-right">Aksi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 text-xs">
+                        {groupedDatabaseBatches.map((batch) => {
+                          const sellerSummary =
+                            batch.sellers.length <= 1
+                              ? batch.sellers[0] || '-'
+                              : `${batch.sellers[0]} (+${batch.sellers.length - 1} lainnya)`;
+                          const isLoadingThis = loadingReprintBatchId === batch.batchId;
+                          const isDownloadingThis = downloadingExcelBatchId === batch.batchId;
+                          return (
+                            <tr key={batch.batchId} className="hover:bg-slate-50/70">
+                              <td className="px-3.5 py-3 font-mono font-bold text-[#0F3D4C] whitespace-nowrap">
+                                {batch.batchId}
+                              </td>
+                              <td className="px-3.5 py-3 text-slate-600 whitespace-nowrap">
+                                <div className="font-medium text-slate-800">{batch.savedByName}</div>
+                                <div className="text-[11px] text-slate-500 tabular-nums">
+                                  {formatDateTimeId(batch.savedAt)}
+                                </div>
+                              </td>
+                              <td className="px-3.5 py-3 font-medium text-slate-900">
+                                {batch.petugasName}
+                              </td>
+                              <td className="px-3.5 py-3 text-slate-800">{sellerSummary}</td>
+                              <td className="px-3.5 py-3 font-bold text-[#0F3D4C] tabular-nums whitespace-nowrap">
+                                {batch.count} resi
+                              </td>
+                              <td className="px-3.5 py-3 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={downloadingExcelBatchId !== null}
+                                    onClick={() => void handleDownloadBatchExcel(batch.batchId)}
+                                    title={`Unduh file Excel (.xlsx) laporan ${batch.batchId}`}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
+                                  >
+                                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                                    {isDownloadingThis ? 'Mengunduh...' : 'Download Excel'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={loadingReprintBatchId !== null}
+                                    onClick={() => void handleOpenReprintBatch(batch.batchId)}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F3D4C] bg-white px-3 py-1.5 text-[11px] font-bold text-[#0F3D4C] hover:bg-slate-50 disabled:opacity-60"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                    {isLoadingThis ? 'Memuat...' : 'Cetak Ulang'}
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -3462,13 +4050,24 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                 </strong>{' '}
                 · Total: <strong>{reprintPreviewSnapshot.rows.length} resi</strong>
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setReprintPreviewSnapshot(null)}
                   className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                 >
                   Tutup
+                </button>
+                <button
+                  type="button"
+                  disabled={downloadingExcelBatchId !== null}
+                  onClick={() => void handleDownloadBatchExcel(reprintPreviewSnapshot.batchCode)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  {downloadingExcelBatchId === reprintPreviewSnapshot.batchCode
+                    ? 'Mengunduh...'
+                    : 'Download Excel'}
                 </button>
                 <button
                   type="button"

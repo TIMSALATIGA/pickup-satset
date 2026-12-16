@@ -523,6 +523,11 @@ export default function App() {
     return pickups.find((p) => p.id === selectedPickup.id) ?? selectedPickup;
   }, [selectedPickup, pickups]);
 
+  const isCourierShiftStarted = useMemo(() => {
+    if (!profile) return false;
+    return Boolean(courierLocations.find((l) => l.courierId === profile.uid)?.isSharing);
+  }, [courierLocations, profile]);
+
   const activeTaskCountByCourier = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const p of pickups) {
@@ -1197,7 +1202,23 @@ export default function App() {
                 notifications={notifications}
                 onSelectPickup={(pickupId) => {
                   const found = pickups.find((p) => p.id === pickupId);
-                  if (found) setSelectedPickup(found);
+                  if (!found) return;
+                  const isActiveTask =
+                    found.status === 'assigned' ||
+                    found.status === 'on_the_way' ||
+                    found.status === 'arrived' ||
+                    found.status === 'pending';
+                  if (
+                    isActiveTask &&
+                    (isFieldAgentRole(profile.role) || activeView === 'kurir') &&
+                    !isCourierShiftStarted
+                  ) {
+                    showToast(
+                      'Tugas masih terkunci. Tekan tombol Start terlebih dahulu di Rider & Driver PWA.'
+                    );
+                    return;
+                  }
+                  setSelectedPickup(found);
                 }}
               />
               <button
@@ -1349,6 +1370,9 @@ export default function App() {
           pickup={activeSelectedPickup}
           currentUser={profile}
           courierIdentityKeys={courierIdentityKeys}
+          requireShiftStartLocked={Boolean(
+            (isFieldAgentRole(profile.role) || activeView === 'kurir') && !isCourierShiftStarted
+          )}
           onClose={() => setSelectedPickup(null)}
           onSuccess={(msg) => {
             showToast(msg);

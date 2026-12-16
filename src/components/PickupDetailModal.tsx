@@ -6,6 +6,7 @@ import {
   Clock,
   Edit3,
   ExternalLink,
+  Lock,
   MapPin,
   MessageCircle,
   Navigation,
@@ -37,6 +38,7 @@ interface PickupDetailModalProps {
   pickup: PickupRequest;
   currentUser?: UserProfile;
   courierIdentityKeys?: string[];
+  requireShiftStartLocked?: boolean;
   onClose: () => void;
   onEdit?: () => void;
   onSuccess?: (message: string) => void;
@@ -49,6 +51,7 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
   pickup,
   currentUser,
   courierIdentityKeys,
+  requireShiftStartLocked = false,
   onClose,
   onEdit,
   onSuccess,
@@ -69,15 +72,28 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
         (courierIdentityKeys && courierIdentityKeys.includes(pickup.assignedCourierId)))
   );
 
-  const canPerformCourierActions = Boolean(
-    currentUser &&
+  const isActivePickupStatus =
+    pickup.status === 'assigned' ||
+    pickup.status === 'on_the_way' ||
+    pickup.status === 'arrived' ||
+    pickup.status === 'pending';
+
+  const isLockedForCourier = Boolean(
+    requireShiftStartLocked &&
+      currentUser &&
       currentUser.isActive &&
       canExecutePickupTasks(currentUser.role) &&
       isAssignedToCurrentUser &&
-      (pickup.status === 'assigned' ||
-        pickup.status === 'on_the_way' ||
-        pickup.status === 'arrived' ||
-        pickup.status === 'pending')
+      isActivePickupStatus
+  );
+
+  const canPerformCourierActions = Boolean(
+    !requireShiftStartLocked &&
+      currentUser &&
+      currentUser.isActive &&
+      canExecutePickupTasks(currentUser.role) &&
+      isAssignedToCurrentUser &&
+      isActivePickupStatus
   );
 
   const correctableOptions = useMemo<CorrectableStatus[]>(() => {
@@ -667,6 +683,16 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
         </div>
 
         <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 shrink-0 space-y-2.5">
+          {isLockedForCourier && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900 flex items-center gap-2">
+              <Lock className="w-4 h-4 shrink-0 text-amber-700" />
+              <span>
+                Tugas masih terkunci. Tekan tombol <strong>Start</strong> di Rider &amp; Driver PWA
+                terlebih dahulu untuk mengerjakan tugas ini.
+              </span>
+            </div>
+          )}
+
           {canPerformCourierActions && !courierAction && (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               <button

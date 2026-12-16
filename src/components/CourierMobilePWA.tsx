@@ -4,6 +4,7 @@ import {
   ClipboardList,
   Flag,
   History,
+  Lock,
   MapPin,
   Play,
   Smartphone,
@@ -194,7 +195,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                   ? `${activeTasks.length} tugas aktif — ketuk kartu tugas untuk detail & tindakan`
                   : 'Semua tugas selesai — tekan Finish untuk menutup shift'
                 : activeTasks.length > 0
-                  ? `${activeTasks.length} tugas aktif — tekan Start saat mulai bertugas`
+                  ? `${activeTasks.length} tugas aktif terkunci — tekan Start untuk membuka & mulai bertugas`
                   : 'Tekan tombol Start saat mulai bertugas'}
             </div>
           </div>
@@ -232,7 +233,13 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
       </div>
 
       {shiftFeedback && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">
+        <div
+          className={`rounded-xl border px-4 py-2.5 text-xs font-medium ${
+            !hasStarted
+              ? 'border-amber-200 bg-amber-50 text-amber-900'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+          }`}
+        >
           {shiftFeedback}
         </div>
       )}
@@ -262,9 +269,34 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
         ))}
       </div>
 
-      {/* TAB 1: Active Tasks (Concise summary up to Catatan; tap card for full detail & actions) */}
+      {/* TAB 1: Active Tasks (Locked until Start is pressed; tap card once started for full detail & actions) */}
       {activeTab === 'tasks' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {!hasStarted && activeTasks.length > 0 && (
+            <div className="lg:col-span-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                  <Lock className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-amber-950">Daftar Tugas Terkunci</p>
+                  <p className="text-xs text-amber-900 mt-0.5 leading-relaxed">
+                    Tekan tombol <strong>Start</strong> untuk mengaktifkan GPS dan membuka semua
+                    tugas agar dapat dikerjakan.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleStartShift}
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F3D4C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A2C37] transition-colors whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5" />
+                Start Sekarang
+              </button>
+            </div>
+          )}
+
           {activeTasks.length === 0 ? (
             <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-10 text-center">
               <Truck className="w-8 h-8 text-slate-300 mx-auto mb-2" />
@@ -278,12 +310,26 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
           ) : (
             activeTasks.map((p) => {
               const meta = STATUS_META[p.status];
+              const isLocked = !hasStarted;
               return (
                 <button
                   key={p.id}
                   type="button"
-                  onClick={() => onSelectPickup(p)}
-                  className="w-full text-left rounded-2xl border border-slate-200 bg-white p-5 hover:border-[#0F3D4C]/45 hover:bg-slate-50/70 transition-colors flex flex-col gap-2.5 cursor-pointer"
+                  aria-disabled={isLocked}
+                  onClick={() => {
+                    if (isLocked) {
+                      setShiftFeedback(
+                        'Tugas masih terkunci. Tekan tombol Start terlebih dahulu untuk mulai bertugas dan mengerjakan tugas.'
+                      );
+                      return;
+                    }
+                    onSelectPickup(p);
+                  }}
+                  className={`w-full text-left rounded-2xl border p-5 transition-colors flex flex-col gap-2.5 ${
+                    isLocked
+                      ? 'border-slate-200 bg-slate-50/80 opacity-75 cursor-not-allowed'
+                      : 'border-slate-200 bg-white hover:border-[#0F3D4C]/45 hover:bg-slate-50/70 cursor-pointer'
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs w-full">
                     <span className="font-mono font-bold text-[#0F3D4C] tabular-nums">
@@ -291,7 +337,14 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span className={`font-bold ${meta.textClass}`}>{meta.label}</span>
-                      <ChevronRight className="w-4 h-4 text-slate-400" />
+                      {isLocked ? (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                          <Lock className="w-3 h-3" />
+                          Terkunci
+                        </span>
+                      ) : (
+                        <ChevronRight className="w-4 h-4 text-slate-400" />
+                      )}
                     </div>
                   </div>
 
@@ -322,13 +375,32 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
 
       {/* TAB 2: Map View (Task pins only — never expose other couriers' or GPS markers in courier PWA) */}
       {activeTab === 'map' && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-3">
-          <LiveSalatigaMap
-            pickups={activeTasks}
-            courierLocations={[]}
-            onSelectPickup={onSelectPickup}
-            heightClass="h-[460px]"
-          />
+        <div className="space-y-3">
+          {!hasStarted && activeTasks.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900 flex items-center gap-2">
+              <Lock className="w-4 h-4 shrink-0 text-amber-700" />
+              <span>
+                Tugas masih terkunci. Tekan tombol <strong>Start</strong> terlebih dahulu untuk
+                membuka detail dan mengerjakan tugas dari peta.
+              </span>
+            </div>
+          )}
+          <div className="rounded-2xl border border-slate-200 bg-white p-3">
+            <LiveSalatigaMap
+              pickups={activeTasks}
+              courierLocations={[]}
+              onSelectPickup={(p) => {
+                if (!hasStarted) {
+                  setShiftFeedback(
+                    'Tugas masih terkunci. Tekan tombol Start terlebih dahulu untuk mulai bertugas dan mengerjakan tugas.'
+                  );
+                  return;
+                }
+                onSelectPickup(p);
+              }}
+              heightClass="h-[460px]"
+            />
+          </div>
         </div>
       )}
 
