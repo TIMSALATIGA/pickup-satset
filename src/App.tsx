@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
@@ -56,7 +56,6 @@ import {
   mapCourierLocation,
   mapNotification,
   mapPickup,
-  mapReturItem,
   mapReturMasterOption,
   mapSavedCustomer,
   mapStaffAccount,
@@ -70,7 +69,6 @@ import {
   NotificationItem,
   PickupRequest,
   ROLE_LABELS,
-  ReturItem,
   ReturMasterOption,
   SavedCustomer,
   StaffAccount,
@@ -134,11 +132,24 @@ export default function App() {
   });
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
+  // Sliding active sidebar indicator metrics (transform-only, zero CLS)
+  const desktopNavBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const mobileNavBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [desktopIndicator, setDesktopIndicator] = useState<{
+    top: number;
+    height: number;
+    visible: boolean;
+  }>({ top: 0, height: 40, visible: false });
+  const [mobileIndicator, setMobileIndicator] = useState<{
+    top: number;
+    height: number;
+    visible: boolean;
+  }>({ top: 0, height: 40, visible: false });
+
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
   const [pickups, setPickups] = useState<PickupRequest[]>([]);
   const [savedCustomers, setSavedCustomers] = useState<SavedCustomer[]>([]);
   const [complaints, setComplaints] = useState<ComplaintTicket[]>([]);
-  const [returItems, setReturItems] = useState<ReturItem[]>([]);
   const [returSellers, setReturSellers] = useState<ReturMasterOption[]>([]);
   const [returReasons, setReturReasons] = useState<ReturMasterOption[]>([]);
   const [courierLocations, setCourierLocations] = useState<CourierLocation[]>([]);
@@ -151,6 +162,8 @@ export default function App() {
   const [reopenError, setReopenError] = useState('');
   const [legacyStaffIds, setLegacyStaffIds] = useState<string[]>([]);
   const [toastMessage, setToastMessage] = useState('');
+  const [toastExiting, setToastExiting] = useState(false);
+  const toastTimersRef = useRef<{ fade?: number; clear?: number }>({});
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
@@ -438,60 +451,52 @@ export default function App() {
       setComplaints([]);
     }
 
-    // 7. Serah Terima Paket Retur (office roles only; kurir/driver isolated)
-    if (!isFieldAgent) {
-      const qReturItems = query(
-        collection(db, 'retur_items'),
-        orderBy('savedAt', 'desc'),
-        limit(500)
-      );
-      unsubs.push(
-        onSnapshot(
-          qReturItems,
-          (snap) => {
-            setReturItems(snap.docs.map((d) => mapReturItem(d.id, d.data())));
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'retur_items')
-        )
-      );
-
-      const qReturSellers = query(collection(db, 'retur_sellers'), limit(250));
-      unsubs.push(
-        onSnapshot(
-          qReturSellers,
-          (snap) => {
-            const list = snap.docs
-              .map((d) => mapReturMasterOption(d.id, d.data()))
-              .sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
-            setReturSellers(list);
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'retur_sellers')
-        )
-      );
-
-      const qReturReasons = query(collection(db, 'retur_reasons'), limit(100));
-      unsubs.push(
-        onSnapshot(
-          qReturReasons,
-          (snap) => {
-            const list = snap.docs
-              .map((d) => mapReturMasterOption(d.id, d.data()))
-              .sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
-            setReturReasons(list);
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'retur_reasons')
-        )
-      );
-    } else {
-      setReturItems([]);
-      setReturSellers([]);
-      setReturReasons([]);
-    }
-
     return () => {
       unsubs.forEach((u) => u());
     };
   }, [authReady, authStatus, profile, legacyStaffIds]);
+
+  // 7. Serah Terima Paket Retur master lists (lazy-subscribed only when Retur tab is open)
+  useEffect(() => {
+    if (
+      !authReady ||
+      authStatus !== 'ready' ||
+      !profile ||
+      activeView !== 'retur' ||
+      !canAccessReturFeature(profile.role)
+    ) {
+      return;
+    }
+
+    const qReturSellers = query(collection(db, 'retur_sellers'), limit(250));
+    const unsubSellers = onSnapshot(
+      qReturSellers,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapReturMasterOption(d.id, d.data()))
+          .sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+        setReturSellers(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'retur_sellers')
+    );
+
+    const qReturReasons = query(collection(db, 'retur_reasons'), limit(100));
+    const unsubReasons = onSnapshot(
+      qReturReasons,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapReturMasterOption(d.id, d.data()))
+          .sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+        setReturReasons(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'retur_reasons')
+    );
+
+    return () => {
+      unsubSellers();
+      unsubReasons();
+    };
+  }, [authReady, authStatus, profile, activeView]);
 
   const courierIdentityKeys = useMemo(() => {
     if (!profile) return [];
@@ -646,9 +651,52 @@ export default function App() {
     await signOut(auth);
   };
 
+  useLayoutEffect(() => {
+    const activeBtn = desktopNavBtnRefs.current[activeView];
+    if (activeBtn) {
+      setDesktopIndicator({
+        top: activeBtn.offsetTop,
+        height: activeBtn.offsetHeight,
+        visible: true,
+      });
+    } else {
+      setDesktopIndicator((prev) => ({ ...prev, visible: false }));
+    }
+  }, [activeView, sidebarMinimized, profile, authStatus]);
+
+  useLayoutEffect(() => {
+    if (!mobileDrawerOpen) return;
+    const activeBtn = mobileNavBtnRefs.current[activeView];
+    if (activeBtn) {
+      setMobileIndicator({
+        top: activeBtn.offsetTop,
+        height: activeBtn.offsetHeight,
+        visible: true,
+      });
+    } else {
+      setMobileIndicator((prev) => ({ ...prev, visible: false }));
+    }
+  }, [activeView, mobileDrawerOpen, profile]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimersRef.current.fade) window.clearTimeout(toastTimersRef.current.fade);
+      if (toastTimersRef.current.clear) window.clearTimeout(toastTimersRef.current.clear);
+    };
+  }, []);
+
   const showToast = (msg: string) => {
+    if (toastTimersRef.current.fade) window.clearTimeout(toastTimersRef.current.fade);
+    if (toastTimersRef.current.clear) window.clearTimeout(toastTimersRef.current.clear);
+    setToastExiting(false);
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(''), 4000);
+    toastTimersRef.current.fade = window.setTimeout(() => {
+      setToastExiting(true);
+    }, 3720);
+    toastTimersRef.current.clear = window.setTimeout(() => {
+      setToastMessage('');
+      setToastExiting(false);
+    }, 4000);
   };
 
   const handleConfirmReopen = async () => {
@@ -680,6 +728,10 @@ export default function App() {
           <p className="text-xs font-semibold text-[#0F3D4C]">
             Menyiapkan Sistem Monitoring JNE Salatiga...
           </p>
+          <div className="space-y-2 pt-1 w-48 mx-auto" aria-hidden="true">
+            <div className="ui-skeleton h-2.5 w-full rounded-full" />
+            <div className="ui-skeleton h-2.5 w-3/4 rounded-full mx-auto" />
+          </div>
         </div>
       </div>
     );
@@ -688,7 +740,7 @@ export default function App() {
   if (authStatus === 'signed_out') {
     return (
       <div className="min-h-screen bg-[#F4F7F9] flex flex-col justify-center items-center p-6">
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white overflow-hidden">
+        <div className="ui-page-enter w-full max-w-md rounded-2xl border border-slate-200 bg-white overflow-hidden">
           <div className="bg-gradient-to-b from-[#E5ECF1] to-[#D8E3EB] px-8 pt-7 pb-5 flex justify-center">
             <img
               src="/assets/aistudio/jne-salatiga-transparent_af4b1533.png"
@@ -698,7 +750,7 @@ export default function App() {
           </div>
           <div className="bg-[#0F3D4C] px-7 py-3.5 text-white text-center border-t-2 border-[#C83232]">
             <div className="text-sm font-extrabold tracking-tight">
-              Pickup Command Center
+              JNE Salatiga Command Center
             </div>
             <p className="mt-1 text-[11px] text-slate-200 leading-relaxed">
               Setiap paket yang kita antar adalah kebahagiaan yang kita sambungkan. Connecting Happiness.
@@ -927,29 +979,44 @@ export default function App() {
                   </button>
                 </div>
                 <div className="mt-2.5 pt-2 border-t border-[#C3D1DB]/70 text-[11px] font-bold text-[#0F3D4C] tracking-wider text-center">
-                  Pickup Command Center
+                  Command Center
                 </div>
               </>
             )}
           </div>
 
-          <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1.5">
+          <nav className="relative flex-1 overflow-y-auto px-3 py-4 space-y-1.5">
+            {desktopIndicator.visible && (
+              <div
+                aria-hidden="true"
+                style={{
+                  height: `${desktopIndicator.height}px`,
+                  transform: `translateY(${desktopIndicator.top}px)`,
+                }}
+                className="pointer-events-none absolute left-3 right-3 top-0 rounded-xl bg-[#0F3D4C] shadow-xs transition-[transform,opacity] duration-200 ease-out will-change-transform"
+              />
+            )}
             {allowedNavItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeView === item.id;
               return (
                 <button
                   key={item.id}
+                  ref={(el) => {
+                    desktopNavBtnRefs.current[item.id] = el;
+                  }}
                   type="button"
                   onClick={() => setActiveView(item.id)}
                   title={sidebarMinimized ? item.label : undefined}
                   aria-label={item.label}
-                  className={`w-full flex items-center rounded-xl text-sm transition-colors whitespace-nowrap ${
+                  className={`relative z-10 w-full flex items-center rounded-xl text-sm transition-colors duration-150 whitespace-nowrap ${
                     sidebarMinimized ? 'justify-center px-2 py-2.5' : 'gap-3 px-3.5 py-2.5'
                   } ${
                     isActive
-                      ? 'bg-[#0F3D4C] text-white font-semibold shadow-xs'
-                      : 'text-[#1E3440] font-medium hover:bg-white/65 hover:text-[#0F3D4C]'
+                      ? desktopIndicator.visible
+                        ? 'text-white font-semibold'
+                        : 'bg-[#0F3D4C] text-white font-semibold shadow-xs'
+                      : 'text-[#1E3440] font-medium hover:bg-white/70 hover:text-[#0F3D4C]'
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
@@ -1029,26 +1096,41 @@ export default function App() {
                   </button>
                 </div>
                 <div className="mt-2 pt-2 border-t border-[#C3D1DB]/70 text-[11px] font-bold text-[#0F3D4C] tracking-wider">
-                  Pickup Command Center
+                  Command Center
                 </div>
               </div>
 
-              <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1.5">
+              <nav className="relative flex-1 overflow-y-auto px-3 py-4 space-y-1.5">
+                {mobileIndicator.visible && (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      height: `${mobileIndicator.height}px`,
+                      transform: `translateY(${mobileIndicator.top}px)`,
+                    }}
+                    className="pointer-events-none absolute left-3 right-3 top-0 rounded-xl bg-[#0F3D4C] shadow-xs transition-[transform,opacity] duration-200 ease-out will-change-transform"
+                  />
+                )}
                 {allowedNavItems.map((item) => {
                   const Icon = item.icon;
                   const isActive = activeView === item.id;
                   return (
                     <button
                       key={item.id}
+                      ref={(el) => {
+                        mobileNavBtnRefs.current[item.id] = el;
+                      }}
                       type="button"
                       onClick={() => {
                         setActiveView(item.id);
                         setMobileDrawerOpen(false);
                       }}
-                      className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors whitespace-nowrap ${
+                      className={`relative z-10 w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors duration-150 whitespace-nowrap ${
                         isActive
-                          ? 'bg-[#0F3D4C] text-white font-semibold shadow-xs'
-                          : 'text-[#1E3440] font-medium hover:bg-white/65 hover:text-[#0F3D4C]'
+                          ? mobileIndicator.visible
+                            ? 'text-white font-semibold'
+                            : 'bg-[#0F3D4C] text-white font-semibold shadow-xs'
+                          : 'text-[#1E3440] font-medium hover:bg-white/70 hover:text-[#0F3D4C]'
                       }`}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
@@ -1130,12 +1212,18 @@ export default function App() {
           </header>
 
           {toastMessage && (
-            <div className="mx-4 lg:mx-8 mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900 print:hidden">
+            <div
+              role="status"
+              className={`fixed top-16 right-4 z-40 max-w-sm rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900 shadow-lg print:hidden ${
+                toastExiting ? 'ui-toast-exit' : 'ui-toast-enter'
+              }`}
+            >
               {toastMessage}
             </div>
           )}
 
-          <main className="flex-1 p-4 lg:p-8 max-w-[1440px] w-full mx-auto print:p-0 print:max-w-none">
+          <main className="ui-page-enter flex-1 p-4 lg:p-8 max-w-[1440px] w-full mx-auto print:p-0 print:max-w-none">
+            <div key={activeView} className="ui-tab-enter">
             {activeView === 'cs' && (
               <CSWorkspace
                 currentUser={profile}
@@ -1180,7 +1268,6 @@ export default function App() {
             {activeView === 'retur' && canAccessReturFeature(profile.role) && (
               <ReturWorkspace
                 currentUser={profile}
-                returItems={returItems}
                 returSellers={returSellers}
                 returReasons={returReasons}
                 onNotify={showToast}
@@ -1250,6 +1337,7 @@ export default function App() {
                 staffAccounts={staffAccounts}
               />
             )}
+            </div>
           </main>
         </div>
       </div>

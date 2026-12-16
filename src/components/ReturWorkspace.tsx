@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Calendar,
   CheckCircle2,
   ClipboardPaste,
   Database,
@@ -11,13 +12,14 @@ import {
   PackageMinus,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
-  Save,
   Search,
   Settings,
   ShieldAlert,
   Trash2,
   Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -25,10 +27,12 @@ import {
   checkResiDuplicateInDb,
   checkResiDuplicatesBatchInDb,
   deleteReturItem,
+  fetchReturItemsByDateRange,
   getReturItemsByBatchId,
   getTodayDateKey,
   saveReturBatch,
   saveReturMasterOption,
+  searchReturItemsInServer,
   updateReturItem,
 } from '../services/firestoreService';
 import {
@@ -45,7 +49,6 @@ import {
 
 interface ReturWorkspaceProps {
   currentUser: UserProfile;
-  returItems: ReturItem[];
   returSellers: ReturMasterOption[];
   returReasons: ReturMasterOption[];
   onNotify: (msg: string) => void;
@@ -203,6 +206,42 @@ function formatDateTimeId(d: Date | null): string {
   });
 }
 
+function formatUtcDateKey(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const parts = dateKey.split('-').map((n) => Number(n));
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
+    return dateKey;
+  }
+  const [y, m, d] = parts;
+  return formatUtcDateKey(new Date(Date.UTC(y, m - 1, d + deltaDays)));
+}
+
+function getDateKeyDaysAgo(daysAgo: number): string {
+  return shiftDateKey(getTodayDateKey(), -Math.max(0, daysAgo));
+}
+
+function getCurrentMonthRange(): { start: string; end: string } {
+  const today = getTodayDateKey();
+  return {
+    start: `${today.slice(0, 7)}-01`,
+    end: today,
+  };
+}
+
+function getPreviousMonthRange(): { start: string; end: string } {
+  const today = getTodayDateKey();
+  const [y, m] = today.split('-').map((n) => Number(n));
+  const start = formatUtcDateKey(new Date(Date.UTC(y, m - 2, 1)));
+  const end = formatUtcDateKey(new Date(Date.UTC(y, m - 1, 0)));
+  return { start, end };
+}
+
 function loadDraftFromStorage(): StoredDraftPayload {
   const today = getTodayDateKey();
   const fallback: StoredDraftPayload = {
@@ -253,15 +292,38 @@ function loadDraftFromStorage(): StoredDraftPayload {
   }
 }
 
+function isMotionReduced(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (document.documentElement.classList.contains('reduce-motion')) return true;
+  return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+}
+
 export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
   currentUser,
-  returItems,
   returSellers,
   returReasons,
   onNotify,
 }) => {
   const isAdmin = canManageReturAdmin(currentUser.role);
   const [subTab, setSubTab] = useState<ReturSubTab>('input');
+
+  // --- Sub-Tab 2: Lazy-Loaded Database State (7 days default) ---
+  const defaultDbEnd = useMemo(() => getTodayDateKey(), []);
+  const defaultDbStart = useMemo(() => getDateKeyDaysAgo(7), []);
+  const [dbItems, setDbItems] = useState<ReturItem[]>([]);
+  const [dbSearch, setDbSearch] = useState('');
+  const [dbStartDate, setDbStartDate] = useState(defaultDbStart);
+  const [dbEndDate, setDbEndDate] = useState(defaultDbEnd);
+  const [loadedRange, setLoadedRange] = useState<{ start: string; end: string }>({
+    start: defaultDbStart,
+    end: defaultDbEnd,
+  });
+  const [dbLoading, setDbLoading] = useState(false);
+  const [dbLoadedOnce, setDbLoadedOnce] = useState(false);
+  const [dbTruncated, setDbTruncated] = useState(false);
+  const [dbIsServerSearchResult, setDbIsServerSearchResult] = useState(false);
+  const [dbServerSearchLabel, setDbServerSearchLabel] = useState('');
+  const [dbSearchingServer, setDbSearchingServer] = useState(false);
 
   // --- Sub-Tab 1: Input Harian State (auto-persisted in localStorage) ---
   const initialDraft = useMemo(() => loadDraftFromStorage(), []);
@@ -314,9 +376,79 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
   );
   const [printRequestNonce, setPrintRequestNonce] = useState(0);
 
+  const [animatedTotalCount, setAnimatedTotalCount] = useState<number>(initialDraft.rows.length);
+  const [enteringRowDelays, setEnteringRowDelays] = useState<Record<string, number>>({});
+  const [exitingRowIds, setExitingRowIds] = useState<Record<string, boolean>>({});
+  const [scanFlashKind, setScanFlashKind] = useState<'success' | 'duplicate' | null>(null);
+
   const resiInputRef = useRef<HTMLInputElement | null>(null);
   const bulkPasteTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const sellerDropdownRef = useRef<HTMLDivElement | null>(null);
+  const prevTotalCountRef = useRef<number>(initialDraft.rows.length);
+  const scanFlashTimerRef = useRef<number | null>(null);
+  const enterClearTimerRef = useRef<number | null>(null);
+
+  // Smooth rAF count-up for "Total paket: N resi"
+  useEffect(() => {
+    const target = draftRows.length;
+    const startVal = prevTotalCountRef.current;
+    prevTotalCountRef.current = target;
+
+    if (startVal === target || isMotionReduced()) {
+      setAnimatedTotalCount(target);
+      return;
+    }
+
+    const duration = 240;
+    const startTime = performance.now();
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setAnimatedTotalCount(Math.round(startVal + (target - startVal) * eased));
+      if (progress < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        setAnimatedTotalCount(target);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [draftRows.length]);
+
+  useEffect(() => {
+    return () => {
+      if (scanFlashTimerRef.current) window.clearTimeout(scanFlashTimerRef.current);
+      if (enterClearTimerRef.current) window.clearTimeout(enterClearTimerRef.current);
+    };
+  }, []);
+
+  const triggerScanFlash = (kind: 'success' | 'duplicate') => {
+    if (isMotionReduced()) return;
+    if (scanFlashTimerRef.current) window.clearTimeout(scanFlashTimerRef.current);
+    setScanFlashKind(null);
+    window.requestAnimationFrame(() => {
+      setScanFlashKind(kind);
+      scanFlashTimerRef.current = window.setTimeout(() => {
+        setScanFlashKind(null);
+      }, 380);
+    });
+  };
+
+  const markEnteringRows = (localIds: string[]) => {
+    if (localIds.length === 0 || isMotionReduced()) return;
+    if (enterClearTimerRef.current) window.clearTimeout(enterClearTimerRef.current);
+    const delayMap: Record<string, number> = {};
+    localIds.forEach((id, i) => {
+      delayMap[id] = Math.min(i * 26, 220);
+    });
+    setEnteringRowDelays(delayMap);
+    enterClearTimerRef.current = window.setTimeout(() => {
+      setEnteringRowDelays({});
+    }, 520);
+  };
 
   // Persist draft automatically to localStorage
   useEffect(() => {
@@ -435,11 +567,11 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
   const liveMemoryDbMatch = useMemo(() => {
     if (typedResiNorm.length < RETUR_LIMITS.resiMin) return null;
     return (
-      returItems.find(
+      dbItems.find(
         (item) => (item.resiNorm || normalizeResi(item.resi)) === typedResiNorm
       ) || null
     );
-  }, [returItems, typedResiNorm]);
+  }, [dbItems, typedResiNorm]);
 
   useEffect(() => {
     if (!isPetugasValid || typedResiNorm.length < 4 || liveMemoryDbMatch) {
@@ -559,9 +691,11 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     };
 
     setDraftRows((prev) => [...prev, newRow]);
+    markEnteringRows([localId]);
     if (antiDoubleSound) {
       playSuccessEntryBeep();
     }
+    triggerScanFlash('success');
     setResiInput('');
     window.requestAnimationFrame(() => {
       resiInputRef.current?.focus();
@@ -607,8 +741,8 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     const tableRowNumber = tableIdx >= 0 ? tableIdx + 1 : null;
     const tableSeller = tableIdx >= 0 ? draftRows[tableIdx].seller : undefined;
 
-    // 2. Check duplicate in memory cache & live Firestore query on resiNorm
-    const memMatch = returItems.find(
+    // 2. Check duplicate in loaded memory cache (if Database tab was opened) & live Firestore query on resiNorm
+    const memMatch = dbItems.find(
       (item) => (item.resiNorm || normalizeResi(item.resi)) === resiNorm
     );
 
@@ -645,6 +779,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       if (antiDoubleSound) {
         playDuplicateWarningBeep();
       }
+      triggerScanFlash('duplicate');
       setDuplicateAlert({
         rawResi,
         resiNorm,
@@ -734,7 +869,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     });
 
     const memDbMap = new Map<string, ResiDbMatchInfo>();
-    returItems.forEach((item) => {
+    dbItems.forEach((item) => {
       const norm = item.resiNorm || normalizeResi(item.resi);
       if (norm && !memDbMap.has(norm)) {
         memDbMap.set(norm, {
@@ -819,6 +954,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
         dbMatchTanggal: null,
       }));
       setDraftRows((prev) => [...prev, ...newRows]);
+      markEnteringRows(newRows.map((r) => r.localId));
     }
 
     const errorNotes: string[] = [];
@@ -845,6 +981,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       if (antiDoubleSound) {
         playDuplicateWarningBeep();
       }
+      triggerScanFlash('duplicate');
       setBulkDuplicateAlert({
         tanggalMasuk: activeTanggal,
         seller: activeSeller,
@@ -852,8 +989,11 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
         addedCount: itemsToInsert.length,
         items: duplicateItems,
       });
-    } else if (itemsToInsert.length > 0 && antiDoubleSound) {
-      playSuccessEntryBeep();
+    } else if (itemsToInsert.length > 0) {
+      if (antiDoubleSound) {
+        playSuccessEntryBeep();
+      }
+      triggerScanFlash('success');
     }
 
     setResiInput('');
@@ -922,8 +1062,12 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     }));
 
     setDraftRows((prev) => [...prev, ...newRows]);
-    if (toInsert.length > 0 && antiDoubleSound) {
-      playSuccessEntryBeep();
+    markEnteringRows(newRows.map((r) => r.localId));
+    if (toInsert.length > 0) {
+      if (antiDoubleSound) {
+        playSuccessEntryBeep();
+      }
+      triggerScanFlash('success');
     }
     setInputSuccess(`${toInsert.length} resi duplikat tetap ditambahkan ke tabel.`);
     if (skipped > 0) {
@@ -945,8 +1089,21 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
   };
 
   const handleRemoveDraftRow = (localId: string) => {
-    setDraftRows((prev) => prev.filter((row) => row.localId !== localId));
+    if (exitingRowIds[localId]) return;
     setInputError('');
+    if (isMotionReduced()) {
+      setDraftRows((prev) => prev.filter((row) => row.localId !== localId));
+      return;
+    }
+    setExitingRowIds((prev) => ({ ...prev, [localId]: true }));
+    window.setTimeout(() => {
+      setDraftRows((prev) => prev.filter((row) => row.localId !== localId));
+      setExitingRowIds((prev) => {
+        const next = { ...prev };
+        delete next[localId];
+        return next;
+      });
+    }, 160);
   };
 
   const validateAllRowsForAction = (): string => {
@@ -1081,6 +1238,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       setConfirmSaveOpen(false);
       setPrintPreviewOpen(false);
       setLastSavedSnapshot(savedSnapshot);
+      setDbLoadedOnce(false);
 
       const msg = `${result.count} resi serah terima retur berhasil disimpan dengan No. Laporan ${result.batchId}.`;
       setInputSuccess(msg);
@@ -1100,10 +1258,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     }
   };
 
-  // --- Sub-Tab 2: Database State ---
-  const [dbSearch, setDbSearch] = useState('');
-  const [dbStartDate, setDbStartDate] = useState('');
-  const [dbEndDate, setDbEndDate] = useState('');
+  // --- Sub-Tab 2: Database View & Actions ---
   const [dbViewMode, setDbViewMode] = useState<'items' | 'batches'>('items');
   const [loadingReprintBatchId, setLoadingReprintBatchId] = useState<string | null>(null);
 
@@ -1120,12 +1275,88 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
   const [deletingItem, setDeletingItem] = useState(false);
   const [dbActionError, setDbActionError] = useState('');
 
+  const loadDatabaseRange = async (start: string, end: string) => {
+    const cleanStart = start.trim();
+    const cleanEnd = end.trim();
+    if (!cleanStart || !cleanEnd) {
+      setDbActionError('Isi Dari Tanggal dan Sampai Tanggal terlebih dahulu.');
+      return;
+    }
+    if (cleanStart > cleanEnd) {
+      setDbActionError('Dari Tanggal tidak boleh melebihi Sampai Tanggal.');
+      return;
+    }
+    setDbActionError('');
+    setDbLoading(true);
+    try {
+      const result = await fetchReturItemsByDateRange({
+        startDate: cleanStart,
+        endDate: cleanEnd,
+        maxLimit: 2500,
+      });
+      setDbItems(result.items);
+      setDbTruncated(result.truncated);
+      setDbStartDate(cleanStart);
+      setDbEndDate(cleanEnd);
+      setLoadedRange({ start: cleanStart, end: cleanEnd });
+      setDbIsServerSearchResult(false);
+      setDbServerSearchLabel('');
+      setDbLoadedOnce(true);
+    } catch (err) {
+      setDbActionError(
+        err instanceof Error ? err.message : 'Gagal memuat data serah terima retur dari server.'
+      );
+      setDbLoadedOnce(true);
+    } finally {
+      setDbLoading(false);
+    }
+  };
+
+  const handleServerSearch = async (rawQuery = dbSearch) => {
+    const clean = rawQuery.trim();
+    if (clean.length < 2) {
+      setDbActionError('Masukkan minimal 2 karakter No. Resi atau No. Laporan (RTR-...) untuk mencari di server.');
+      return;
+    }
+    setDbActionError('');
+    setDbSearchingServer(true);
+    try {
+      const results = await searchReturItemsInServer(clean);
+      setDbItems(results);
+      setDbTruncated(false);
+      setDbIsServerSearchResult(true);
+      setDbServerSearchLabel(clean);
+      setDbLoadedOnce(true);
+    } catch (err) {
+      setDbActionError(
+        err instanceof Error ? err.message : `Gagal mencari "${clean}" di server.`
+      );
+    } finally {
+      setDbSearchingServer(false);
+    }
+  };
+
+  useEffect(() => {
+    if (subTab === 'database' && !dbLoadedOnce && !dbLoading) {
+      void loadDatabaseRange(dbStartDate || defaultDbStart, dbEndDate || defaultDbEnd);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subTab, dbLoadedOnce]);
+
   const filteredDatabaseItems = useMemo(() => {
     const q = dbSearch.trim().toLowerCase();
-    return returItems.filter((item) => {
-      if (dbStartDate && item.tanggalMasuk < dbStartDate) return false;
-      if (dbEndDate && item.tanggalMasuk > dbEndDate) return false;
+    return dbItems.filter((item) => {
+      if (!dbIsServerSearchResult) {
+        if (dbStartDate && item.tanggalMasuk < dbStartDate) return false;
+        if (dbEndDate && item.tanggalMasuk > dbEndDate) return false;
+      }
       if (!q) return true;
+      if (
+        dbIsServerSearchResult &&
+        q === dbServerSearchLabel.trim().toLowerCase()
+      ) {
+        return true;
+      }
       const formattedDate = formatReturDateIndonesian(item.tanggalMasuk).toLowerCase();
       return (
         item.batchId.toLowerCase().includes(q) ||
@@ -1139,7 +1370,14 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
         item.alasan.toLowerCase().includes(q)
       );
     });
-  }, [returItems, dbSearch, dbStartDate, dbEndDate]);
+  }, [
+    dbItems,
+    dbSearch,
+    dbStartDate,
+    dbEndDate,
+    dbIsServerSearchResult,
+    dbServerSearchLabel,
+  ]);
 
   const groupedDatabaseBatches = useMemo(() => {
     const map = new Map<
@@ -1188,7 +1426,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     try {
       let items = await getReturItemsByBatchId(cleanId);
       if (items.length === 0) {
-        items = returItems.filter((item) => item.batchId === cleanId);
+        items = dbItems.filter((item) => item.batchId === cleanId);
       }
       if (items.length === 0) {
         setDbActionError(
@@ -1289,8 +1527,32 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
         remark: editRemark,
         alasan: editAlasan,
       });
+      const updatedId = editItem.id;
+      const nextTanggal = editTanggal.trim();
+      const nextSeller = editSeller.trim().slice(0, RETUR_LIMITS.sellerMax);
+      const nextResi = editResi.trim().slice(0, RETUR_LIMITS.resiMax);
+      const nextResiNorm = normalizeResi(nextResi).slice(0, RETUR_LIMITS.resiMax);
+      const nextRemark = editRemark.trim().slice(0, RETUR_LIMITS.remarkMax);
+      const nextAlasan = editAlasan.trim().slice(0, RETUR_LIMITS.alasanMax);
+      setDbItems((prev) =>
+        prev.map((row) =>
+          row.id === updatedId
+            ? {
+                ...row,
+                tanggalMasuk: nextTanggal,
+                seller: nextSeller,
+                resi: nextResi,
+                resiNorm: nextResiNorm,
+                remark: nextRemark,
+                alasan: nextAlasan,
+                updatedBy: currentUser.uid,
+                updatedAt: new Date(),
+              }
+            : row
+        )
+      );
       setEditItem(null);
-      onNotify(`Data resi ${editResi.trim()} berhasil diperbarui.`);
+      onNotify(`Data resi ${nextResi} berhasil diperbarui.`);
     } catch (err) {
       setEditError(err instanceof Error ? err.message : 'Gagal memperbarui data retur.');
     } finally {
@@ -1303,8 +1565,10 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     setDbActionError('');
     setDeletingItem(true);
     try {
+      const removedId = deleteTarget.id;
       const removedResi = deleteTarget.resi;
-      await deleteReturItem(currentUser, deleteTarget.id);
+      await deleteReturItem(currentUser, removedId);
+      setDbItems((prev) => prev.filter((row) => row.id !== removedId));
       setDeleteTarget(null);
       onNotify(`Resi ${removedResi} berhasil dihapus dari database retur.`);
     } catch (err) {
@@ -1528,7 +1792,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setSubTab('input')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`ui-btn-interactive inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   subTab === 'input'
                     ? 'bg-[#0F3D4C] text-white shadow-xs'
                     : 'text-slate-700 hover:text-[#0F3D4C]'
@@ -1540,20 +1804,20 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setSubTab('database')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`ui-btn-interactive inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   subTab === 'database'
                     ? 'bg-[#0F3D4C] text-white shadow-xs'
                     : 'text-slate-700 hover:text-[#0F3D4C]'
                 }`}
               >
                 <Database className="w-3.5 h-3.5" />
-                Database ({returItems.length})
+                Database{dbLoadedOnce ? ` (${dbItems.length})` : ''}
               </button>
               {isAdmin && (
                 <button
                   type="button"
                   onClick={() => setSubTab('settings')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`ui-btn-interactive inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     subTab === 'settings'
                       ? 'bg-[#0F3D4C] text-white shadow-xs'
                       : 'text-slate-700 hover:text-[#0F3D4C]'
@@ -1569,11 +1833,11 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
 
         {/* SUB-TAB 1: INPUT HARIAN */}
         {subTab === 'input' && (
-          <div className="space-y-5">
+          <div key="retur-tab-input" className="ui-tab-enter space-y-5">
             {inputSuccess && (
               <div
                 role="status"
-                className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900"
+                className="ui-alert-enter flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900"
               >
                 <div className="flex items-start gap-2.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
@@ -1591,7 +1855,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => setReprintPreviewSnapshot(lastSavedSnapshot)}
-                    className="inline-flex items-center gap-1.5 self-start sm:self-center rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap shrink-0"
+                    className="ui-btn-interactive inline-flex items-center gap-1.5 self-start sm:self-center rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap shrink-0"
                   >
                     <Printer className="w-3.5 h-3.5" />
                     Cetak Ulang Laporan Ini
@@ -1603,7 +1867,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
             {inputError && (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-[#C83232]"
+                className="ui-alert-enter flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-[#C83232]"
               >
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{inputError}</span>
@@ -1611,7 +1875,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
             )}
 
             {/* Setup Card */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-4">
+            <section className="ui-card-lift rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
                 <div>
                   <h2 className="text-sm font-bold text-[#0F3D4C]">
@@ -1645,7 +1909,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                       if (inputError) setInputError('');
                     }}
                     placeholder="Ketik nama petugas..."
-                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 ${
+                    className={`ui-field-focus w-full rounded-xl border px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 ${
                       isPetugasValid
                         ? 'border-slate-300 focus:border-[#0F3D4C] focus:ring-[#0F3D4C]/20'
                         : 'border-amber-400 bg-amber-50/40 focus:border-[#C83232] focus:ring-[#C83232]/20'
@@ -1675,7 +1939,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     type="date"
                     value={tanggalMasuk}
                     onChange={(e) => setTanggalMasuk(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/20"
+                    className="ui-field-focus w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/20"
                   />
                   <p className="mt-1 text-[11px] text-slate-500">
                     Format laporan: {formatReturDateIndonesian(tanggalMasuk)}
@@ -1703,7 +1967,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     }}
                     placeholder="Pilih / ketik nama seller..."
                     autoComplete="off"
-                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/20"
+                    className="ui-field-focus w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/20"
                   />
                   {showSellerDropdown && filteredSellerSuggestions.length > 0 && (
                     <div className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
@@ -1745,7 +2009,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                       setAlasan(e.target.value);
                       if (inputError) setInputError('');
                     }}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/20"
+                    className="ui-field-focus w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0F3D4C] focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/20"
                   >
                     {!activeReasonNames.some(
                       (r) => r.toLowerCase() === alasan.trim().toLowerCase()
@@ -1767,7 +2031,15 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
             </section>
 
             {/* Large Barcode / Resi Input + Excel Paste */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-3">
+            <section
+              className={`ui-card-lift rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-3 ${
+                scanFlashKind === 'success'
+                  ? 'ui-flash-success'
+                  : scanFlashKind === 'duplicate'
+                    ? 'ui-flash-error'
+                    : ''
+              }`}
+            >
               <form onSubmit={(e) => void handleAddResi(e)} className="space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -1784,15 +2056,33 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     )}
                   </div>
 
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-xs font-medium text-slate-600 self-start sm:self-auto">
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs font-medium text-slate-600 self-start sm:self-auto">
                     <input
                       type="checkbox"
                       checked={antiDoubleSound}
                       onChange={(e) => setAntiDoubleSound(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-[#0F3D4C] focus:ring-[#0F3D4C]"
+                      className="sr-only peer"
                     />
-                    <Volume2 className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Bunyi scan &amp; peringatan</span>
+                    {antiDoubleSound ? (
+                      <Volume2 className="w-4 h-4 text-[#0F3D4C] transition-transform duration-150 scale-100" />
+                    ) : (
+                      <VolumeX className="w-4 h-4 text-slate-400 transition-transform duration-150 scale-95" />
+                    )}
+                    <span className={antiDoubleSound ? 'text-slate-700' : 'text-slate-400'}>
+                      Bunyi scan &amp; peringatan
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 peer-focus-visible:ring-2 peer-focus-visible:ring-[#0F3D4C]/30 ${
+                        antiDoubleSound ? 'bg-[#0F3D4C]' : 'bg-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                          antiDoubleSound ? 'translate-x-4.5' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </span>
                   </label>
                 </div>
 
@@ -1815,7 +2105,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                         ? 'Isi Nama Petugas terlebih dahulu'
                         : 'Scan, ketik, atau paste daftar resi dari Excel lalu Enter...'
                     }
-                    className={`flex-1 rounded-xl border px-4 py-3.5 text-base sm:text-lg font-mono tracking-wide focus:outline-none focus:ring-2 ${
+                    className={`ui-field-focus flex-1 rounded-xl border px-4 py-3.5 text-base sm:text-lg font-mono tracking-wide focus:outline-none focus:ring-2 ${
                       !isPetugasValid
                         ? 'border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed'
                         : liveTableMatch || effectiveLiveDbMatch
@@ -1827,7 +2117,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     <button
                       type="submit"
                       disabled={!isPetugasValid || submittingResi || processingBulk}
-                      className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F3D4C] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#0A2C37] disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                      className="ui-btn-interactive flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F3D4C] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#0A2C37] disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                     >
                       <Plus className="w-4 h-4" />
                       {submittingResi ? 'Memeriksa...' : 'Tambah Resi'}
@@ -1844,7 +2134,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                           return next;
                         });
                       }}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-3.5 text-xs font-bold text-[#0F3D4C] hover:bg-slate-50 disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                      className="ui-btn-interactive inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-3.5 text-xs font-bold text-[#0F3D4C] hover:bg-slate-50 disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                     >
                       <ClipboardPaste className="w-4 h-4" />
                       Tempel Banyak Resi
@@ -1912,7 +2202,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     value={bulkPasteText}
                     onChange={(e) => setBulkPasteText(e.target.value)}
                     placeholder={'Tempel daftar resi di sini...\nContoh:\nJP1234567890\nJP1234567891\nJP1234567892'}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-mono text-slate-900 focus:border-[#0F3D4C] focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/20"
+                    className="ui-field-focus w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-mono text-slate-900 focus:border-[#0F3D4C] focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/20"
                   />
 
                   <div className="flex flex-wrap items-center justify-end gap-2">
@@ -1923,7 +2213,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                         setBulkPasteOpen(false);
                         setBulkPasteText('');
                       }}
-                      className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      className="ui-btn-interactive rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                     >
                       Batal
                     </button>
@@ -1931,7 +2221,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                       type="button"
                       disabled={processingBulk || parsedBulkPreviewTokens.length === 0}
                       onClick={() => void handleBulkProcessResis(parsedBulkPreviewTokens, true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F3D4C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A2C37] disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
+                      className="ui-btn-interactive inline-flex items-center gap-1.5 rounded-lg bg-[#0F3D4C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A2C37] disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       {processingBulk
@@ -1946,7 +2236,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
               {duplicateAlert && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-[#C83232] bg-red-50 p-4 space-y-3"
+                  className="ui-alert-enter rounded-xl border border-[#C83232] bg-red-50 p-4 space-y-3"
                 >
                   <div className="flex items-start gap-2.5">
                     <ShieldAlert className="w-5 h-5 text-[#C83232] shrink-0 mt-0.5" />
@@ -2006,7 +2296,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
               {bulkDuplicateAlert && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-[#C83232] bg-red-50 p-4 space-y-3"
+                  className="ui-alert-enter rounded-xl border border-[#C83232] bg-red-50 p-4 space-y-3"
                 >
                   <div className="flex items-start gap-2.5">
                     <ShieldAlert className="w-5 h-5 text-[#C83232] shrink-0 mt-0.5" />
@@ -2078,11 +2368,11 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
             </section>
 
             {/* Draft Table + Total + Print/Save Controls */}
-            <section className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+            <section className="ui-card-lift rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
               <div className="px-4 sm:px-5 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
                 <div>
                   <div className="text-base font-bold text-[#0F3D4C] tabular-nums">
-                    Total paket: {draftRows.length} resi
+                    Total paket: {animatedTotalCount} resi
                   </div>
                   {(tableDuplicateCount > 0 || dbDuplicateCount > 0) && (
                     <p className="text-xs font-semibold text-[#C83232] mt-0.5">
@@ -2101,7 +2391,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                         ? 'Daftar sementara masih kosong'
                         : 'Kosongkan semua resi di daftar sementara sebelum simpan & cetak'
                     }
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 py-2.5 text-xs font-bold text-[#C83232] hover:bg-red-50 disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                    className="ui-btn-interactive inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 py-2.5 text-xs font-bold text-[#C83232] hover:bg-red-50 disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Hapus Daftar
@@ -2111,7 +2401,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     disabled={Boolean(actionDisabledReason) || savingBatch}
                     onClick={handleOpenPrintPreview}
                     title={actionDisabledReason || 'Lihat tampilan A4 sebelum simpan & cetak'}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-[#0F3D4C] hover:bg-slate-50 disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                    className="ui-btn-interactive inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-[#0F3D4C] hover:bg-slate-50 disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                   >
                     <Eye className="w-4 h-4" />
                     Preview Cetak
@@ -2124,7 +2414,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                       actionDisabledReason ||
                       'Simpan semua baris ke database sekaligus mencetak berita acara A4'
                     }
-                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#C83232] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#A82424] disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                    className="ui-btn-interactive inline-flex items-center justify-center gap-2 rounded-xl bg-[#C83232] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#A82424] disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                   >
                     <Printer className="w-4 h-4" />
                     {savingBatch ? 'Menyimpan & Mencetak...' : 'Simpan & Cetak'}
@@ -2173,14 +2463,23 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                         const statusText =
                           statusParts.length > 0 ? statusParts.join(' · ') : 'Siap simpan';
 
+                        const enterDelay = enteringRowDelays[row.localId];
+                        const isEntering = enterDelay !== undefined;
+                        const isExiting = Boolean(exitingRowIds[row.localId]);
+
                         return (
                           <tr
                             key={row.localId}
-                            className={
+                            style={
+                              isEntering
+                                ? ({ '--row-delay': `${enterDelay}ms` } as React.CSSProperties)
+                                : undefined
+                            }
+                            className={`${
                               isDup
                                 ? 'bg-red-50 text-red-950'
                                 : 'bg-white hover:bg-slate-50/70'
-                            }
+                            } ${isExiting ? 'ui-row-exit' : isEntering ? 'ui-row-enter' : ''}`}
                           >
                             <td className="px-3.5 py-2.5 font-semibold tabular-nums text-slate-700">
                               {idx + 1}
@@ -2204,7 +2503,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                                 }
                                 placeholder="Catatan opsional..."
                                 aria-label={`Remark untuk resi ${row.resi}`}
-                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
+                                className="ui-field-focus w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/15"
                               />
                             </td>
                             <td className="px-3.5 py-2.5 text-slate-800">
@@ -2244,11 +2543,11 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
 
         {/* SUB-TAB 2: DATABASE */}
         {subTab === 'database' && (
-          <div className="space-y-4">
+          <div key="retur-tab-database" className="ui-tab-enter space-y-4">
             {dbActionError && (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-[#C83232]"
+                className="ui-alert-enter flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-[#C83232]"
               >
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{dbActionError}</span>
@@ -2256,14 +2555,111 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
             )}
 
             {/* Search & Date Filter Bar */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-3">
+            <section className="ui-card-lift rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-3">
+              {/* Quick Preset Period Bar */}
+              {(() => {
+                const currentMonth = getCurrentMonthRange();
+                const prevMonth = getPreviousMonthRange();
+                const isLast7Active =
+                  !dbIsServerSearchResult &&
+                  loadedRange.start === defaultDbStart &&
+                  loadedRange.end === defaultDbEnd;
+                const isCurrentMonthActive =
+                  !dbIsServerSearchResult &&
+                  loadedRange.start === currentMonth.start &&
+                  loadedRange.end === currentMonth.end;
+                const isPrevMonthActive =
+                  !dbIsServerSearchResult &&
+                  loadedRange.start === prevMonth.start &&
+                  loadedRange.end === prevMonth.end;
+
+                return (
+                  <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 pb-2 border-b border-slate-100">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 mr-1">
+                        <Calendar className="w-3.5 h-3.5 text-[#0F3D4C]" />
+                        Periode Muat:
+                      </span>
+                      <button
+                        type="button"
+                        disabled={dbLoading || dbSearchingServer}
+                        onClick={() => {
+                          setDbSearch('');
+                          void loadDatabaseRange(defaultDbStart, defaultDbEnd);
+                        }}
+                        className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          isLast7Active
+                            ? 'bg-[#0F3D4C] text-white'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        7 Hari Terakhir
+                      </button>
+                      <button
+                        type="button"
+                        disabled={dbLoading || dbSearchingServer}
+                        onClick={() => {
+                          setDbSearch('');
+                          void loadDatabaseRange(currentMonth.start, currentMonth.end);
+                        }}
+                        className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          isCurrentMonthActive
+                            ? 'bg-[#0F3D4C] text-white'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        Bulan Ini
+                      </button>
+                      <button
+                        type="button"
+                        disabled={dbLoading || dbSearchingServer}
+                        onClick={() => {
+                          setDbSearch('');
+                          void loadDatabaseRange(prevMonth.start, prevMonth.end);
+                        }}
+                        className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          isPrevMonthActive
+                            ? 'bg-[#0F3D4C] text-white'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        Bulan Lalu
+                      </button>
+                    </div>
+
+                    <div className="text-[11px] font-medium text-slate-600">
+                      {dbLoading || dbSearchingServer ? (
+                        <span className="text-[#0F3D4C] font-semibold">
+                          Memuat data dari server...
+                        </span>
+                      ) : dbIsServerSearchResult ? (
+                        <span>
+                          Hasil pencarian server untuk{' '}
+                          <strong className="font-mono text-[#0F3D4C]">
+                            "{dbServerSearchLabel}"
+                          </strong>{' '}
+                          ({dbItems.length} resi)
+                        </span>
+                      ) : (
+                        <span>
+                          Menampilkan{' '}
+                          <strong>{formatReturDateIndonesian(loadedRange.start)}</strong> s/d{' '}
+                          <strong>{formatReturDateIndonesian(loadedRange.end)}</strong> (
+                          {dbItems.length} resi)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                <div className="md:col-span-5">
+                <div className="md:col-span-4">
                   <label
                     htmlFor="retur-db-search"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    Cari No. Laporan / Resi / Seller / Petugas / Tanggal / Remark
+                    Cari No. Laporan / Resi / Seller / Petugas
                   </label>
                   <div className="relative">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -2272,8 +2668,18 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                       type="text"
                       value={dbSearch}
                       onChange={(e) => setDbSearch(e.target.value)}
-                      placeholder="Ketik no. laporan (RTR-...), no. resi, seller, petugas..."
-                      className="w-full rounded-xl border border-slate-300 pl-9 pr-3.5 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
+                      onKeyDown={(e) => {
+                        if (
+                          e.key === 'Enter' &&
+                          dbSearch.trim().length >= 2 &&
+                          filteredDatabaseItems.length === 0
+                        ) {
+                          e.preventDefault();
+                          void handleServerSearch(dbSearch);
+                        }
+                      }}
+                      placeholder="Ketik no. laporan (RTR-...), no. resi, seller..."
+                      className="ui-field-focus w-full rounded-xl border border-slate-300 pl-9 pr-3.5 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/15"
                     />
                   </div>
                 </div>
@@ -2290,7 +2696,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     type="date"
                     value={dbStartDate}
                     onChange={(e) => setDbStartDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
+                    className="ui-field-focus w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/15"
                   />
                 </div>
 
@@ -2306,20 +2712,42 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     type="date"
                     value={dbEndDate}
                     onChange={(e) => setDbEndDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
+                    className="ui-field-focus w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/15"
                   />
                 </div>
 
-                <div className="md:col-span-3 flex flex-wrap gap-2 md:justify-end">
-                  {(dbSearch || dbStartDate || dbEndDate) && (
+                <div className="md:col-span-4 flex flex-wrap gap-2 md:justify-end">
+                  <button
+                    type="button"
+                    disabled={dbLoading || dbSearchingServer || !dbStartDate || !dbEndDate}
+                    onClick={() => void loadDatabaseRange(dbStartDate, dbEndDate)}
+                    className="ui-btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-[#0F3D4C] bg-white px-3 py-2 text-xs font-bold text-[#0F3D4C] hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${dbLoading ? 'animate-spin' : ''}`} />
+                    Muat Rentang
+                  </button>
+                  <button
+                    type="button"
+                    disabled={dbLoading || dbSearchingServer || dbSearch.trim().length < 2}
+                    onClick={() => void handleServerSearch(dbSearch)}
+                    title="Cari langsung ke seluruh riwayat server berdasarkan No. Resi atau No. Laporan (RTR-...)"
+                    className="ui-btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    Cari di Server
+                  </button>
+                  {(dbSearch ||
+                    dbIsServerSearchResult ||
+                    dbStartDate !== defaultDbStart ||
+                    dbEndDate !== defaultDbEnd) && (
                     <button
                       type="button"
+                      disabled={dbLoading || dbSearchingServer}
                       onClick={() => {
                         setDbSearch('');
-                        setDbStartDate('');
-                        setDbEndDate('');
+                        void loadDatabaseRange(defaultDbStart, defaultDbEnd);
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                      className="ui-btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       Reset
@@ -2329,13 +2757,62 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     type="button"
                     disabled={filteredDatabaseItems.length === 0}
                     onClick={handleDownloadCsv}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F3D4C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A2C37] disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                    className="ui-btn-interactive inline-flex items-center gap-1.5 rounded-xl bg-[#0F3D4C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A2C37] disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Unduh CSV ({filteredDatabaseItems.length})
                   </button>
                 </div>
               </div>
+
+              {dbTruncated && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                  Data pada rentang ini melebihi 2.500 resi sehingga hanya 2.500 data terbaru yang ditampilkan. Persempit rentang tanggal atau gunakan <strong>Cari di Server</strong> untuk resi/laporan tertentu.
+                </div>
+              )}
+
+              {dbIsServerSearchResult && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+                  <span>
+                    Menampilkan hasil pencarian langsung dari seluruh riwayat server untuk{' '}
+                    <strong className="font-mono text-[#0F3D4C]">"{dbServerSearchLabel}"</strong>.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={dbLoading}
+                    onClick={() => {
+                      setDbSearch('');
+                      void loadDatabaseRange(defaultDbStart, defaultDbEnd);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-[#0F3D4C] hover:bg-slate-100"
+                  >
+                    Kembali ke 7 Hari Terakhir
+                  </button>
+                </div>
+              )}
+
+              {!dbIsServerSearchResult &&
+                dbStartDate &&
+                dbEndDate &&
+                dbStartDate <= dbEndDate &&
+                (dbStartDate < loadedRange.start || dbEndDate > loadedRange.end) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-700">
+                    <span>
+                      Rentang tanggal melewati data yang dimuat saat ini. Klik{' '}
+                      <strong>Muat Rentang</strong> untuk mengambil data{' '}
+                      {formatReturDateIndonesian(dbStartDate)} s/d{' '}
+                      {formatReturDateIndonesian(dbEndDate)} dari server.
+                    </span>
+                    <button
+                      type="button"
+                      disabled={dbLoading}
+                      onClick={() => void loadDatabaseRange(dbStartDate, dbEndDate)}
+                      className="rounded-lg bg-[#0F3D4C] px-3 py-1 text-xs font-bold text-white hover:bg-[#0A2C37]"
+                    >
+                      Muat Rentang Baru
+                    </button>
+                  </div>
+                )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
                 <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1">
@@ -2363,27 +2840,76 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                   </button>
                 </div>
 
-                {dbSearch.trim() && filteredDatabaseItems.length === 0 && (
-                  <button
-                    type="button"
-                    disabled={loadingReprintBatchId !== null}
-                    onClick={() => void handleOpenReprintBatch(dbSearch.trim())}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F3D4C] bg-white px-3 py-1.5 text-xs font-bold text-[#0F3D4C] hover:bg-slate-50 disabled:opacity-60"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    {loadingReprintBatchId
-                      ? 'Mencari di server...'
-                      : `Cari No. Laporan "${dbSearch.trim()}" & Cetak Ulang`}
-                  </button>
+                {dbSearch.trim().length >= 2 && filteredDatabaseItems.length === 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={dbSearchingServer || dbLoading}
+                      onClick={() => void handleServerSearch(dbSearch)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-[#0F3D4C] hover:bg-slate-50 disabled:opacity-60"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                      {dbSearchingServer
+                        ? 'Mencari di server...'
+                        : `Cari "${dbSearch.trim()}" di Seluruh Server`}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loadingReprintBatchId !== null}
+                      onClick={() => void handleOpenReprintBatch(dbSearch.trim())}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F3D4C] bg-white px-3 py-1.5 text-xs font-bold text-[#0F3D4C] hover:bg-slate-50 disabled:opacity-60"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      {loadingReprintBatchId
+                        ? 'Memuat laporan...'
+                        : `Cetak Ulang No. Laporan "${dbSearch.trim()}"`}
+                    </button>
+                  </div>
                 )}
               </div>
             </section>
 
             {/* Database Table / Batch List */}
-            <section className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
-              {filteredDatabaseItems.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500">
-                  Tidak ada data serah terima retur yang cocok dengan filter saat ini.
+            <section className="ui-card-lift rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+              {dbLoading || dbSearchingServer ? (
+                <div className="p-4 sm:p-5 space-y-3" aria-busy="true" aria-label="Memuat data serah terima retur">
+                  <div className="text-xs font-medium text-slate-600">
+                    Memuat data serah terima retur dari server...
+                  </div>
+                  <div className="space-y-2.5">
+                    {[0, 1, 2, 3, 4].map((idx) => (
+                      <div
+                        key={idx}
+                        className="grid grid-cols-12 gap-3 items-center py-2 border-b border-slate-100 last:border-b-0"
+                      >
+                        <div className="ui-skeleton col-span-3 h-3.5 rounded-md" />
+                        <div className="ui-skeleton col-span-2 h-3.5 rounded-md" />
+                        <div className="ui-skeleton col-span-3 h-3.5 rounded-md" />
+                        <div className="ui-skeleton col-span-2 h-3.5 rounded-md" />
+                        <div className="ui-skeleton col-span-2 h-3.5 rounded-md" />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : filteredDatabaseItems.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500 space-y-2">
+                  <div>
+                    {dbIsServerSearchResult
+                      ? `Tidak ditemukan resi atau No. Laporan "${dbServerSearchLabel}" di seluruh riwayat server.`
+                      : 'Tidak ada data serah terima retur yang cocok dengan periode/filter saat ini.'}
+                  </div>
+                  {!dbIsServerSearchResult && dbSearch.trim().length >= 2 && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => void handleServerSearch(dbSearch)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F3D4C] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#0A2C37]"
+                      >
+                        <Search className="w-3.5 h-3.5" />
+                        Cari "{dbSearch.trim()}" di Seluruh Server
+                      </button>
+                    </div>
+                  )}
                 </div>
               ) : dbViewMode === 'batches' ? (
                 <div className="overflow-x-auto">
@@ -2537,7 +3063,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
 
         {/* SUB-TAB 3: PENGATURAN (ADMIN ONLY) */}
         {subTab === 'settings' && isAdmin && (
-          <div className="space-y-4">
+          <div key="retur-tab-settings" className="ui-tab-enter space-y-4">
             {settingsSuccess && (
               <div
                 role="status"

@@ -55,3 +55,287 @@
     width: 100%;
   }
 }
+
+/* --- Subtle Micro-Interactions (Transform & Opacity only, zero CLS) --- */
+@keyframes uiPageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ui-page-enter {
+  animation: uiPageEnter 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ui-card-lift {
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s ease-out;
+}
+
+@media (hover: hover) {
+  .ui-card-lift:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 20px -10px rgba(15, 61, 76, 0.16);
+  }
+}
+
+.ui-field-focus {
+  transition:
+    border-color 0.15s ease-out,
+    box-shadow 0.15s ease-out,
+    background-color 0.15s ease-out;
+}
+
+.ui-field-focus::placeholder {
+  transition:
+    opacity 0.15s ease-out,
+    transform 0.15s ease-out;
+}
+
+.ui-field-focus:focus::placeholder {
+  opacity: 0.45;
+  transform: translateX(2px);
+}
+
+.ui-btn-interactive {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.18s ease-out,
+    border-color 0.18s ease-out,
+    box-shadow 0.18s ease-out,
+    opacity 0.18s ease-out;
+}
+
+.ui-btn-interactive::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    120deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.18) 50%,
+    transparent 80%
+  );
+  opacity: 0;
+  transform: translateX(-35%);
+  pointer-events: none;
+  transition:
+    opacity 0.22s ease-out,
+    transform 0.35s ease-out;
+}
+
+@media (hover: hover) {
+  .ui-btn-interactive:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+  .ui-btn-interactive:hover:not(:disabled)::after {
+    opacity: 1;
+    transform: translateX(35%);
+  }
+}
+
+.ui-btn-interactive:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.ui-btn-interactive:disabled {
+  transform: none;
+}
+
+@keyframes uiTabEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ui-tab-enter {
+  animation: uiTabEnter 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes uiRowEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ui-row-enter {
+  animation: uiRowEnter 0.22s cubic-bezier(0.22, 1, 0.36, 1) var(--row-delay, 0ms) both;
+}
+
+.ui-row-exit {
+  opacity: 0 !important;
+  transform: translateX(8px);
+  pointer-events: none;
+  transition:
+    opacity 0.16s ease-out,
+    transform 0.16s ease-out;
+}
+
+@keyframes uiToastEnter {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.ui-toast-enter {
+  animation: uiToastEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ui-toast-exit {
+  opacity: 0;
+  transform: translateX(18px);
+  transition:
+    opacity 0.25s ease-out,
+    transform 0.25s ease-out;
+}
+
+@keyframes uiAlertEnter {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.ui-alert-enter {
+  animation: uiAlertEnter 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes uiFlashSuccess {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.38);
+    transform: scale(1);
+  }
+  45% {
+    box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.22);
+    transform: scale(1.003);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+    transform: scale(1);
+  }
+}
+
+@keyframes uiFlashError {
+  0% {
+    box-shadow: 0 0 0 0 rgba(200, 50, 50, 0.42);
+    transform: translateX(0);
+  }
+  25% {
+    box-shadow: 0 0 0 4px rgba(200, 50, 50, 0.24);
+    transform: translateX(-3px);
+  }
+  55% {
+    transform: translateX(3px);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(200, 50, 50, 0);
+    transform: translateX(0);
+  }
+}
+
+.ui-flash-success {
+  animation: uiFlashSuccess 0.35s ease-out;
+}
+
+.ui-flash-error {
+  animation: uiFlashError 0.35s ease-out;
+}
+
+@keyframes uiSkeletonShimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.ui-skeleton {
+  position: relative;
+  overflow: hidden;
+  background-color: #e2e8f0;
+}
+
+.ui-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.65),
+    transparent
+  );
+  transform: translateX(-100%);
+  animation: uiSkeletonShimmer 1.25s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-page-enter,
+  .ui-tab-enter,
+  .ui-card-lift,
+  .ui-field-focus,
+  .ui-field-focus::placeholder,
+  .ui-btn-interactive,
+  .ui-btn-interactive::after,
+  .ui-row-enter,
+  .ui-row-exit,
+  .ui-toast-enter,
+  .ui-toast-exit,
+  .ui-alert-enter,
+  .ui-flash-success,
+  .ui-flash-error,
+  .ui-skeleton::after {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+html.reduce-motion .ui-page-enter,
+html.reduce-motion .ui-tab-enter,
+html.reduce-motion .ui-card-lift,
+html.reduce-motion .ui-field-focus,
+html.reduce-motion .ui-field-focus::placeholder,
+html.reduce-motion .ui-btn-interactive,
+html.reduce-motion .ui-btn-interactive::after,
+html.reduce-motion .ui-row-enter,
+html.reduce-motion .ui-row-exit,
+html.reduce-motion .ui-toast-enter,
+html.reduce-motion .ui-toast-exit,
+html.reduce-motion .ui-alert-enter,
+html.reduce-motion .ui-flash-success,
+html.reduce-motion .ui-flash-error,
+html.reduce-motion .ui-skeleton::after {
+  animation: none !important;
+  transition: none !important;
+  transform: none !important;
+}
+

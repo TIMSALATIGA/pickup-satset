@@ -2437,6 +2437,100 @@ export async function getReturItemsByBatchId(batchId: string): Promise<ReturItem
   }
 }
 
+export async function fetchReturItemsByDateRange(params: {
+  startDate: string;
+  endDate: string;
+  maxLimit?: number;
+}): Promise<{ items: ReturItem[]; truncated: boolean }> {
+  const startDate = params.startDate.trim();
+  const endDate = params.endDate.trim();
+  if (!FIELD_PATTERNS.dateKey.test(startDate) || !FIELD_PATTERNS.dateKey.test(endDate)) {
+    throw new Error('Rentang tanggal tidak valid.');
+  }
+  if (startDate > endDate) {
+    throw new Error('Tanggal awal tidak boleh melebihi tanggal akhir.');
+  }
+
+  const safeLimit = Math.min(Math.max(params.maxLimit ?? 2500, 100), 3000);
+  try {
+    const q = query(
+      collection(db, 'retur_items'),
+      where('tanggalMasuk', '>=', startDate),
+      where('tanggalMasuk', '<=', endDate),
+      orderBy('tanggalMasuk', 'desc'),
+      limit(safeLimit + 1)
+    );
+    const snap = await getDocs(q);
+    const truncated = snap.docs.length > safeLimit;
+    const docsToMap = truncated ? snap.docs.slice(0, safeLimit) : snap.docs;
+    const items = docsToMap
+      .map((d) => mapReturItem(d.id, d.data()))
+      .sort((a, b) => {
+        const dateCmp = b.tanggalMasuk.localeCompare(a.tanggalMasuk);
+        if (dateCmp !== 0) return dateCmp;
+        return (b.savedAt?.getTime() || 0) - (a.savedAt?.getTime() || 0);
+      });
+    return { items, truncated };
+  } catch (err) {
+    throw buildDetailedReturError(
+      err,
+      `QUERY retur_items (${startDate} s/d ${endDate})`
+    );
+  }
+}
+
+export async function searchReturItemsInServer(rawQuery: string): Promise<ReturItem[]> {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return [];
+
+  const resiNorm = normalizeResi(trimmed);
+  const candidateBatchExact = trimmed;
+  const candidateBatchUpper = trimmed.toUpperCase();
+  const isValidIdFormat = (val: string) => /^[a-zA-Z0-9_-]{1,128}$/.test(val);
+
+  const queries: Promise<ReturItem[]>[] = [];
+
+  if (resiNorm.length >= RETUR_LIMITS.resiMin && resiNorm.length <= RETUR_LIMITS.resiMax) {
+    queries.push(
+      getDocs(
+        query(collection(db, 'retur_items'), where('resiNorm', '==', resiNorm), limit(50))
+      ).then((snap) => snap.docs.map((d) => mapReturItem(d.id, d.data())))
+    );
+  }
+
+  const batchCandidates = Array.from(
+    new Set([candidateBatchExact, candidateBatchUpper].filter((v) => isValidIdFormat(v)))
+  );
+  for (const batchKey of batchCandidates) {
+    queries.push(
+      getDocs(
+        query(collection(db, 'retur_items'), where('batchId', '==', batchKey), limit(450))
+      ).then((snap) => snap.docs.map((d) => mapReturItem(d.id, d.data())))
+    );
+  }
+
+  if (queries.length === 0) {
+    return [];
+  }
+
+  try {
+    const results = await Promise.all(queries);
+    const byId = new Map<string, ReturItem>();
+    for (const group of results) {
+      for (const item of group) {
+        if (!byId.has(item.id)) {
+          byId.set(item.id, item);
+        }
+      }
+    }
+    return Array.from(byId.values()).sort(
+      (a, b) => (b.savedAt?.getTime() || 0) - (a.savedAt?.getTime() || 0)
+    );
+  } catch (err) {
+    throw buildDetailedReturError(err, `SEARCH retur_items (${trimmed})`);
+  }
+}
+
 export async function updateReturItem(
   actor: UserProfile,
   item: ReturItem,

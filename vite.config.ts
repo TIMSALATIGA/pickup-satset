@@ -16,8 +16,8 @@ export default defineConfig(() => {
         manifest: {
           id: '/',
           lang: 'id',
-          name: 'JNE Salatiga Pickup Command',
-          short_name: 'JNE Pickup',
+          name: 'JNE Salatiga Command Center',
+          short_name: 'Command Center',
           description:
             'Monitoring pickup request real-time, pelacakan GPS kurir, dan bukti penjemputan JNE Express Salatiga.',
           theme_color: '#0B2265',
