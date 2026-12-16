@@ -2736,85 +2736,97 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                 </div>
               )}
 
-              {/* Duplicate Alert Banner on Single Blocked Scan/Enter */}
+              {/* Duplicate Alert Modal Popup on Single Blocked Scan/Enter */}
               {duplicateAlert && (
-                <div
-                  role="alert"
-                  className="ui-alert-enter rounded-xl border border-[#C83232] bg-red-50 p-4 space-y-3"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <ShieldAlert className="w-5 h-5 text-[#C83232] shrink-0 mt-0.5" />
-                    <div className="space-y-1 text-xs text-red-950">
-                      <div className="font-bold text-[#C83232]">
-                        RESI DOBEL TERDETEKSI — TIDAK MASUK TABEL
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4 retur-screen-only animate-fade-in">
+                  <div
+                    role="alert"
+                    className="w-full max-w-lg rounded-2xl border border-[#C83232] bg-white p-6 shadow-2xl space-y-4"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-red-100 text-[#C83232] flex items-center justify-center shrink-0">
+                        <ShieldAlert className="w-5 h-5" />
                       </div>
-                      <div>
-                        No. Resi <strong className="font-mono">{duplicateAlert.rawResi}</strong> terdeteksi ganda:
-                      </div>
-                      {duplicateAlert.tableRowNumber !== null && (
-                        <div>
-                          • Sudah ada di <strong>tabel ini pada Baris #{duplicateAlert.tableRowNumber}</strong> (Seller: {duplicateAlert.tableSeller || '-'}).
+                      <div className="space-y-1.5 text-xs text-red-950 flex-1 min-w-0">
+                        <div className="text-sm font-bold text-[#C83232]">
+                          RESI DOBEL TERDETEKSI — TIDAK MASUK TABEL
                         </div>
-                      )}
-                      {duplicateAlert.dbMatchTanggal !== null &&
-                        duplicateAlert.dbMatchTanggal !== undefined && (
-                          <div>
-                            • Sudah ada di <strong>database</strong> tanggal{' '}
-                            <strong>
-                              {duplicateAlert.dbMatchTanggal
-                                ? formatReturDateIndonesian(duplicateAlert.dbMatchTanggal)
-                                : 'tersimpan'}
-                            </strong>
-                            {duplicateAlert.dbSeller ? ` · Seller: ${duplicateAlert.dbSeller}` : ''}
-                            {duplicateAlert.dbPetugasName
-                              ? ` · Petugas: ${duplicateAlert.dbPetugasName}`
-                              : ''}
-                            .
+                        <div>
+                          No. Resi <strong className="font-mono text-sm">{duplicateAlert.rawResi}</strong> terdeteksi ganda:
+                        </div>
+                        {duplicateAlert.tableRowNumber !== null && (
+                          <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-slate-800">
+                            • Sudah ada di <strong>tabel ini pada Baris #{duplicateAlert.tableRowNumber}</strong> (Seller: {duplicateAlert.tableSeller || '-'}).
                           </div>
                         )}
+                        {duplicateAlert.dbMatchTanggal !== null &&
+                          duplicateAlert.dbMatchTanggal !== undefined && (
+                            <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-slate-800 space-y-0.5">
+                              <div>
+                                • Sudah ada di <strong>database</strong> tanggal{' '}
+                                <strong>
+                                  {duplicateAlert.dbMatchTanggal
+                                    ? formatReturDateIndonesian(duplicateAlert.dbMatchTanggal)
+                                    : 'tersimpan'}
+                                </strong>
+                              </div>
+                              {duplicateAlert.dbSeller && (
+                                <div>Seller: {duplicateAlert.dbSeller}</div>
+                              )}
+                              {duplicateAlert.dbPetugasName && (
+                                <div>Petugas Input: {duplicateAlert.dbPetugasName}</div>
+                              )}
+                            </div>
+                          )}
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 pl-7">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDuplicateAlert(null);
-                        window.requestAnimationFrame(() => resiInputRef.current?.focus());
-                      }}
-                      className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
-                    >
-                      Abaikan & Scan Resi Lain
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleForceAddDuplicate}
-                      className="rounded-lg bg-[#C83232] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#A82424]"
-                    >
-                      Tetap Tambahkan ke Tabel
-                    </button>
+                    <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDuplicateAlert(null);
+                          window.requestAnimationFrame(() => resiInputRef.current?.focus());
+                        }}
+                        className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                      >
+                        Abaikan &amp; Scan Resi Lain
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleForceAddDuplicate}
+                        className="rounded-xl bg-[#C83232] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#A82424]"
+                      >
+                        Tetap Tambahkan ke Tabel
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
 
-              {/* Bulk Duplicate Summary Banner */}
+              {/* Bulk Duplicate Summary Modal Popup */}
               {bulkDuplicateAlert && (
-                <div
-                  role="alert"
-                  className="ui-alert-enter rounded-xl border border-[#C83232] bg-red-50 p-4 space-y-3"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <ShieldAlert className="w-5 h-5 text-[#C83232] shrink-0 mt-0.5" />
-                    <div className="space-y-1.5 text-xs text-red-950 flex-1 min-w-0">
-                      <div className="font-bold text-[#C83232]">
-                        {bulkDuplicateAlert.items.length} RESI DOBEL DITAHAN SAAT PASTE MASSAL
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4 retur-screen-only animate-fade-in">
+                  <div
+                    role="alert"
+                    className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-[#C83232] bg-white shadow-2xl overflow-hidden"
+                  >
+                    <div className="px-6 py-4 border-b border-slate-200 bg-red-50 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <ShieldAlert className="w-5 h-5 text-[#C83232] shrink-0" />
+                        <h3 className="text-sm font-bold text-[#C83232]">
+                          {bulkDuplicateAlert.items.length} Resi Dobel Ditahan Saat Paste Massal
+                        </h3>
                       </div>
+                    </div>
+
+                    <div className="p-6 overflow-y-auto space-y-3 text-xs text-slate-800">
                       <p>
                         {bulkDuplicateAlert.addedCount > 0
-                          ? `${bulkDuplicateAlert.addedCount} resi unik sudah masuk ke tabel. `
+                          ? `${bulkDuplicateAlert.addedCount} resi unik sudah berhasil masuk ke tabel. `
                           : ''}
                         Daftar resi di bawah ini terdeteksi ganda sehingga tidak otomatis dimasukkan:
                       </p>
-                      <div className="max-h-44 overflow-y-auto rounded-lg border border-red-200 bg-white divide-y divide-red-100">
+                      <div className="max-h-60 overflow-y-auto rounded-xl border border-red-200 bg-slate-50 divide-y divide-red-100">
                         {bulkDuplicateAlert.items.map((item, idx) => {
                           const reasons: string[] = [];
                           if (item.inPasteFirstLine !== null) {
@@ -2834,19 +2846,19 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                           return (
                             <div
                               key={`${item.resiNorm}_${idx}`}
-                              className="px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-[11px]"
+                              className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-xs bg-white"
                             >
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="font-mono font-bold text-slate-900">
                                   {item.rawResi}
                                 </span>
                                 {item.remark && (
-                                  <span className="text-slate-600">
+                                  <span className="text-slate-500">
                                     (Remark: {item.remark})
                                   </span>
                                 )}
                               </div>
-                              <span className="text-[#C83232] font-medium">
+                              <span className="text-[#C83232] font-semibold">
                                 {reasons.join(' · ')}
                               </span>
                             </div>
@@ -2854,25 +2866,26 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                         })}
                       </div>
                     </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 pl-7">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBulkDuplicateAlert(null);
-                        window.requestAnimationFrame(() => resiInputRef.current?.focus());
-                      }}
-                      className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
-                    >
-                      Abaikan Semua yang Dobel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleForceAddBulkDuplicates}
-                      className="rounded-lg bg-[#C83232] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#A82424]"
-                    >
-                      Tetap Tambahkan ({bulkDuplicateAlert.items.length} Resi) ke Tabel
-                    </button>
+
+                    <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBulkDuplicateAlert(null);
+                          window.requestAnimationFrame(() => resiInputRef.current?.focus());
+                        }}
+                        className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                      >
+                        Abaikan Semua yang Dobel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleForceAddBulkDuplicates}
+                        className="rounded-xl bg-[#C83232] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#A82424]"
+                      >
+                        Tetap Tambahkan ({bulkDuplicateAlert.items.length} Resi) ke Tabel
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
