@@ -349,6 +349,16 @@ function sanitizeCsvCell(value: unknown): string {
   return `"${neutralized.replace(/"/g, '""')}"`;
 }
 
+function sanitizeCsvTextIdentifierCell(value: unknown): string {
+  const raw = String(value ?? '').trim();
+  // Preserve leading zeros and prevent Excel from converting long numeric tracking IDs
+  // or E-like codes into truncated scientific notation (e.g., 6.71403E+14).
+  if (/^\d+$/.test(raw) || /^\d+[eE][+-]?\d+$/.test(raw)) {
+    return `"=""${raw}"""`;
+  }
+  return sanitizeCsvCell(value);
+}
+
 function formatDateTimeId(d: Date | null): string {
   if (!d) return '-';
   return d.toLocaleString('id-ID', {
@@ -1636,7 +1646,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       setLastSavedSnapshot(savedSnapshot);
       setDbLoadedOnce(false);
 
-      const msg = `${result.count} resi serah terima retur berhasil disimpan dengan No. Laporan ${result.batchId}.`;
+      const msg = `${result.count} resi serah terima return berhasil disimpan dengan No. Laporan ${result.batchId}.`;
       setInputSuccess(msg);
       onNotify(msg);
 
@@ -1701,7 +1711,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       setDbLoadedOnce(true);
     } catch (err) {
       setDbActionError(
-        err instanceof Error ? err.message : 'Gagal memuat data serah terima retur dari server.'
+        err instanceof Error ? err.message : 'Gagal memuat data serah terima return dari server.'
       );
       setDbLoadedOnce(true);
     } finally {
@@ -1874,8 +1884,8 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
         return;
       }
 
-      downloadExcelXlsx({
-        filename: `laporan-retur-${cleanId}.xlsx`,
+      await downloadExcelXlsx({
+        filename: `laporan-return-${cleanId}.xlsx`,
         sheetName: cleanId,
         headers: [
           'No',
@@ -1914,44 +1924,53 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     }
   };
 
-  const handleDownloadBatchesExcel = () => {
+  const handleDownloadBatchesExcel = async () => {
     if (filteredDatabaseItems.length === 0) return;
-    const sorted = [...filteredDatabaseItems].sort((a, b) => {
-      const timeDiff = (b.savedAt?.getTime() || 0) - (a.savedAt?.getTime() || 0);
-      if (timeDiff !== 0) return timeDiff;
-      return a.batchId.localeCompare(b.batchId);
-    });
-    downloadExcelXlsx({
-      filename: `rekap-laporan-retur-${getTodayDateKey()}.xlsx`,
-      sheetName: 'Rekap Per No Laporan',
-      headers: [
-        'No',
-        'No. Laporan',
-        'Tanggal Masuk',
-        'Nama Seller',
-        'No. Resi',
-        'Remark',
-        'Alasan Pengembalian',
-        'Nama Petugas',
-        'Disimpan Oleh',
-        'Waktu Simpan',
-      ],
-      rows: sorted.map((item, idx) => [
-        idx + 1,
-        item.batchId,
-        formatReturDateIndonesian(item.tanggalMasuk),
-        item.seller,
-        item.resi,
-        item.remark,
-        item.alasan,
-        item.petugasName,
-        item.savedByName,
-        formatDateTimeId(item.savedAt),
-      ]),
-    });
-    onNotify(
-      `File Excel (${groupedDatabaseBatches.length} laporan / ${sorted.length} resi) berhasil diunduh.`
-    );
+    setDbActionError('');
+    try {
+      const sorted = [...filteredDatabaseItems].sort((a, b) => {
+        const timeDiff = (b.savedAt?.getTime() || 0) - (a.savedAt?.getTime() || 0);
+        if (timeDiff !== 0) return timeDiff;
+        return a.batchId.localeCompare(b.batchId);
+      });
+      await downloadExcelXlsx({
+        filename: `rekap-laporan-return-${getTodayDateKey()}.xlsx`,
+        sheetName: 'Rekap Per No Laporan',
+        headers: [
+          'No',
+          'No. Laporan',
+          'Tanggal Masuk',
+          'Nama Seller',
+          'No. Resi',
+          'Remark',
+          'Alasan Pengembalian',
+          'Nama Petugas',
+          'Disimpan Oleh',
+          'Waktu Simpan',
+        ],
+        rows: sorted.map((item, idx) => [
+          idx + 1,
+          item.batchId,
+          formatReturDateIndonesian(item.tanggalMasuk),
+          item.seller,
+          item.resi,
+          item.remark,
+          item.alasan,
+          item.petugasName,
+          item.savedByName,
+          formatDateTimeId(item.savedAt),
+        ]),
+      });
+      onNotify(
+        `File Excel (${groupedDatabaseBatches.length} laporan / ${sorted.length} resi) berhasil diunduh.`
+      );
+    } catch (err) {
+      setDbActionError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengunduh rekap file Excel.'
+      );
+    }
   };
 
   const handleDownloadCsv = () => {
@@ -1971,18 +1990,16 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       headers.map((h) => sanitizeCsvCell(h)).join(','),
       ...filteredDatabaseItems.map((item) =>
         [
-          formatReturDateIndonesian(item.tanggalMasuk),
-          item.seller,
-          item.resi,
-          item.remark,
-          item.alasan,
-          item.petugasName,
-          item.savedByName,
-          formatDateTimeId(item.savedAt),
-          item.batchId,
-        ]
-          .map((cell) => sanitizeCsvCell(cell))
-          .join(',')
+          sanitizeCsvCell(formatReturDateIndonesian(item.tanggalMasuk)),
+          sanitizeCsvCell(item.seller),
+          sanitizeCsvTextIdentifierCell(item.resi),
+          sanitizeCsvTextIdentifierCell(item.remark),
+          sanitizeCsvCell(item.alasan),
+          sanitizeCsvCell(item.petugasName),
+          sanitizeCsvCell(item.savedByName),
+          sanitizeCsvCell(formatDateTimeId(item.savedAt)),
+          sanitizeCsvTextIdentifierCell(item.batchId),
+        ].join(',')
       ),
     ];
     const csvContent = `\uFEFF${lines.join('\r\n')}`;
@@ -1990,7 +2007,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = `serah-terima-retur-${getTodayDateKey()}.csv`;
+    anchor.download = `serah-terima-return-${getTodayDateKey()}.csv`;
     document.body.appendChild(anchor);
     anchor.click();
     document.body.removeChild(anchor);
@@ -2048,7 +2065,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       setEditItem(null);
       onNotify(`Data resi ${nextResi} berhasil diperbarui.`);
     } catch (err) {
-      setEditError(err instanceof Error ? err.message : 'Gagal memperbarui data retur.');
+      setEditError(err instanceof Error ? err.message : 'Gagal memperbarui data return.');
     } finally {
       setSavingEdit(false);
     }
@@ -2064,10 +2081,10 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
       await deleteReturItem(currentUser, removedId);
       setDbItems((prev) => prev.filter((row) => row.id !== removedId));
       setDeleteTarget(null);
-      onNotify(`Resi ${removedResi} berhasil dihapus dari database retur.`);
+      onNotify(`Resi ${removedResi} berhasil dihapus dari database return.`);
     } catch (err) {
       setDeleteTarget(null);
-      setDbActionError(err instanceof Error ? err.message : 'Gagal menghapus data retur.');
+      setDbActionError(err instanceof Error ? err.message : 'Gagal menghapus data return.');
     } finally {
       setDeletingItem(false);
     }
@@ -2274,10 +2291,10 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
               </div>
               <div>
                 <h1 className="text-lg sm:text-xl font-bold text-[#0F3D4C]">
-                  Serah Terima Paket Retur
+                  Serah Terima Paket Return
                 </h1>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Catat paket retur untuk diserahkan ke seller, cetak berita acara A4, dan arsipkan ke database cabang.
+                  Catat paket return untuk diserahkan ke seller, cetak berita acara A4, dan arsipkan ke database cabang.
                 </p>
               </div>
             </div>
@@ -3444,9 +3461,9 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
             {/* Database Table / Batch List */}
             <section className="ui-card-lift rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
               {dbLoading || dbSearchingServer ? (
-                <div className="p-4 sm:p-5 space-y-3" aria-busy="true" aria-label="Memuat data serah terima retur">
+                <div className="p-4 sm:p-5 space-y-3" aria-busy="true" aria-label="Memuat data serah terima return">
                   <div className="text-xs font-medium text-slate-600">
-                    Memuat data serah terima retur dari server...
+                    Memuat data serah terima return dari server...
                   </div>
                   <div className="space-y-2.5">
                     {[0, 1, 2, 3, 4].map((idx) => (
@@ -3468,7 +3485,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                   <div>
                     {dbIsServerSearchResult
                       ? `Tidak ditemukan resi atau No. Laporan "${dbServerSearchLabel}" di seluruh riwayat server.`
-                      : 'Tidak ada data serah terima retur yang cocok dengan periode/filter saat ini.'}
+                      : 'Tidak ada data serah terima return yang cocok dengan periode/filter saat ini.'}
                   </div>
                   {!dbIsServerSearchResult && dbSearch.trim().length >= 2 && (
                     <div>
@@ -3492,7 +3509,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                     <button
                       type="button"
                       disabled={filteredDatabaseItems.length === 0}
-                      onClick={handleDownloadBatchesExcel}
+                      onClick={() => void handleDownloadBatchesExcel()}
                       className="ui-btn-interactive inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                     >
                       <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -3690,7 +3707,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
               <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-4">
                 <div>
                   <h2 className="text-sm font-bold text-[#0F3D4C]">
-                    Daftar Seller Retur
+                    Daftar Seller Return
                   </h2>
                   <p className="text-[11px] text-slate-500 mt-0.5">
                     Muncul sebagai saran autocomplete pada kolom Nama Seller di Input Harian.
@@ -4036,7 +4053,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
                   <span className="font-mono">{reprintPreviewSnapshot.batchCode}</span>
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Dokumen resmi serah terima retur dengan nomor penanda tersimpan di database.
+                  Dokumen resmi serah terima return dengan nomor penanda tersimpan di database.
                 </p>
               </div>
               <button
@@ -4222,7 +4239,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
           >
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-bold text-[#0F3D4C]">
-                Edit Data Serah Terima Retur
+                Edit Data Serah Terima Return
               </h3>
               <button
                 type="button"
@@ -4339,7 +4356,7 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-bold text-[#C83232]">
-                Hapus Data Resi Retur
+                Hapus Data Resi Return
               </h3>
               <button
                 type="button"

@@ -97,7 +97,7 @@ const WORKSPACE_NAV: { id: WorkspaceView; label: string; icon: typeof ClipboardL
   { id: 'cs', label: 'Input Pickup', icon: ClipboardList },
   { id: 'pickup_list', label: 'Pickup List', icon: ListChecks },
   { id: 'complaints', label: 'Tiket Komplain', icon: MessageSquareWarning },
-  { id: 'retur', label: 'Serah Terima Retur', icon: PackageMinus },
+  { id: 'retur', label: 'Serah Terima Return', icon: PackageMinus },
   { id: 'customers', label: 'Buku Pelanggan', icon: BookUser },
   { id: 'kurir', label: 'Rider & Driver PWA', icon: Smartphone },
   { id: 'admin', label: 'Hub & Traffic Admin', icon: PackageCheck },

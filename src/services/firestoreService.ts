@@ -2331,7 +2331,7 @@ export async function saveReturBatch(
   const { effectiveRole, safeActorName } = await resolveFreshActorIdentity(actor);
   if (!canAccessReturFeature(effectiveRole)) {
     throw new Error(
-      'Akses ditolak: peran Anda tidak diizinkan menyimpan data Serah Terima Retur.'
+      'Akses ditolak: peran Anda tidak diizinkan menyimpan data Serah Terima Return.'
     );
   }
 
@@ -2544,7 +2544,7 @@ export async function updateReturItem(
 ): Promise<void> {
   const { effectiveRole } = await resolveFreshActorIdentity(actor);
   if (!canManageReturAdmin(effectiveRole)) {
-    throw new Error('Hanya Control Tower Lead dan Hub & Traffic Admin yang dapat mengedit data retur.');
+    throw new Error('Hanya Control Tower Lead dan Hub & Traffic Admin yang dapat mengedit data return.');
   }
 
   const tanggalMasuk = updates.tanggalMasuk.trim();
@@ -2587,7 +2587,7 @@ export async function deleteReturItem(
 ): Promise<void> {
   const { effectiveRole } = await resolveFreshActorIdentity(actor);
   if (!canManageReturAdmin(effectiveRole)) {
-    throw new Error('Hanya Control Tower Lead dan Hub & Traffic Admin yang dapat menghapus data retur.');
+    throw new Error('Hanya Control Tower Lead dan Hub & Traffic Admin yang dapat menghapus data return.');
   }
 
   try {
@@ -2608,7 +2608,7 @@ export async function saveReturMasterOption(
 ): Promise<string> {
   const { effectiveRole } = await resolveFreshActorIdentity(actor);
   if (!canManageReturAdmin(effectiveRole)) {
-    throw new Error('Hanya Control Tower Lead dan Hub & Traffic Admin yang dapat mengelola pengaturan retur.');
+    throw new Error('Hanya Control Tower Lead dan Hub & Traffic Admin yang dapat mengelola pengaturan return.');
   }
 
   const nama = params.nama.trim().slice(0, RETUR_LIMITS.sellerMax);
