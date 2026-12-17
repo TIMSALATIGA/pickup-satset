@@ -54,18 +54,51 @@ export enum OperationType {
   WRITE = 'write',
 }
 
-function mapFriendlyFirestoreMessage(code: string, rawMessage: string): string {
+export interface FirestoreErrorInfo {
+  error: string;
+  code: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo: Array<{
+      providerId?: string | null;
+    }>;
+  };
+}
+
+function describePathStage(path: string | null): string {
+  if (!path) return '';
+  if (path.startsWith('pickup_proofs')) return ' (unggah foto bukti)';
+  if (path.includes('/logs')) return ' (catatan riwayat pickup)';
+  if (path.startsWith('pickups')) return ' (pembaruan status pickup)';
+  if (path.startsWith('courier_locations')) return ' (lokasi kurir)';
+  if (path.startsWith('retur_')) return ' (data return)';
+  if (path.startsWith('complaints')) return ' (tiket komplain)';
+  if (path.startsWith('saved_customers')) return ' (buku pelanggan)';
+  return '';
+}
+
+function mapFriendlyFirestoreMessage(
+  code: string,
+  rawMessage: string,
+  path: string | null
+): string {
+  const stage = describePathStage(path);
   if (code === 'permission-denied' || rawMessage.includes('Missing or insufficient permissions')) {
-    return 'Akses data ditolak oleh aturan keamanan sistem.';
+    return `Akses data ditolak oleh aturan keamanan sistem${stage}.`;
   }
   if (code === 'unauthenticated') {
     return 'Sesi login Anda telah berakhir. Silakan masuk kembali.';
   }
   if (code === 'failed-precondition') {
-    return 'Operasi tidak memenuhi syarat keamanan atau urutan proses yang diizinkan.';
+    return `Operasi tidak memenuhi syarat keamanan atau urutan proses yang diizinkan${stage}.`;
   }
   if (code === 'not-found') {
-    return 'Data yang diminta tidak ditemukan.';
+    return `Data yang diminta tidak ditemukan${stage}.`;
   }
   if (
     code === 'unavailable' ||
@@ -74,7 +107,7 @@ function mapFriendlyFirestoreMessage(code: string, rawMessage: string): string {
   ) {
     return 'Koneksi ke database sedang terganggu. Periksa jaringan internet Anda.';
   }
-  return 'Terjadi kendala saat memproses data. Silakan coba lagi.';
+  return `Terjadi kendala saat memproses data${stage}. Silakan coba lagi.`;
 }
 
 export function handleFirestoreError(
@@ -85,16 +118,24 @@ export function handleFirestoreError(
   const code = (error as { code?: string })?.code || 'unknown';
   const rawMessage = error instanceof Error ? error.message : String(error);
 
-  if (import.meta.env.DEV) {
-    console.error('Firestore Error:', {
-      operationType,
-      path,
-      code,
-      authenticated: Boolean(auth.currentUser),
-    });
-  } else {
-    console.error('Firestore Error:', { operationType, code });
-  }
+  const errInfo: FirestoreErrorInfo = {
+    error: rawMessage,
+    code,
+    operationType,
+    path,
+    authInfo: {
+      userId: auth.currentUser?.uid ?? null,
+      emailVerified: auth.currentUser?.emailVerified ?? null,
+      isAnonymous: auth.currentUser?.isAnonymous ?? null,
+      tenantId: auth.currentUser?.tenantId ?? null,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+        })) || [],
+    },
+  };
 
-  throw new Error(mapFriendlyFirestoreMessage(code, rawMessage));
+  console.error('Firestore Error:', JSON.stringify(errInfo));
+
+  throw new Error(mapFriendlyFirestoreMessage(code, rawMessage, path));
 }

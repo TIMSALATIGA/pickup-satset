@@ -419,6 +419,38 @@ test('7. Assigned courier completes picked_up or failed without photo (ALLOWED) 
   );
 });
 
+test('7b. Assigned courier uploads proof photo and submits failed pickup with atomic audit log -> ALLOWED', async () => {
+  const db = authedDb('kurir_1', 'kurir.andi@gmail.com');
+
+  await assertSucceeds(
+    db.collection('pickup_proofs').doc('prf_failed_1').set({
+      pickupId: 'p1',
+      ticketCode: 'SLG-20261208-101',
+      uploadedById: 'kurir_1',
+      dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/',
+      createdAt: serverTs(),
+    })
+  );
+
+  const batch = db.batch();
+  batch.update(db.collection('pickups').doc('p1'), {
+    status: 'failed',
+    proofPhotoUrl: 'fsproof://prf_failed_1',
+    failureReason: 'Muatan Melebihi Kapasitas',
+    proofNote: 'terlewat',
+    updatedAt: serverTs(),
+  });
+  batch.set(db.collection('pickups').doc('p1').collection('logs').doc('log_failed_1'), {
+    action: 'failed',
+    actorId: 'kurir_1',
+    actorName: 'Andi Rider',
+    actorRole: 'kurir',
+    note: 'Gagal pickup (Muatan Melebihi Kapasitas). terlewat',
+    timestamp: serverTs(),
+  });
+  await assertSucceeds(batch.commit());
+});
+
 test('8. Courier attempts to read or modify another courier pickup -> DENIED', async () => {
   const db = authedDb('kurir_2', 'driver.dimas@gmail.com');
   await assertFails(db.collection('pickups').doc('p1').get());

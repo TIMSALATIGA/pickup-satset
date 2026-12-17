@@ -315,7 +315,12 @@ service cloud.firestore {
         && data.ticketCode is string && data.ticketCode.size() >= 10 && data.ticketCode.size() <= 32
         && data.uploadedById is string && isValidId(data.uploadedById)
         && data.dataUrl is string && data.dataUrl.size() >= 30 && data.dataUrl.size() <= 350000
-        && data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,.*')
+        && (
+          data.dataUrl[0:23] == 'data:image/jpeg;base64,' ||
+          data.dataUrl[0:22] == 'data:image/jpg;base64,' ||
+          data.dataUrl[0:22] == 'data:image/png;base64,' ||
+          data.dataUrl[0:23] == 'data:image/webp;base64,'
+        )
         && data.createdAt is timestamp;
     }
 

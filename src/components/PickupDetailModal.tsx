@@ -126,10 +126,10 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
   useEffect(() => {
     if (courierAction) {
       window.setTimeout(() => {
-        courierFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }, 50);
+        courierFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      }, 60);
     }
-  }, [courierAction]);
+  }, [courierAction, proofPreview, courierActionError]);
 
   useEffect(() => {
     if (correctableOptions.length > 0 && !correctableOptions.includes(targetStatus)) {
@@ -306,7 +306,7 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
           </button>
         </div>
 
-        <div className="p-6 overflow-y-auto space-y-6">
+        <div className="p-6 pb-8 overflow-y-auto space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
             <div className="space-y-2.5">
               <div className="flex items-start gap-2 text-slate-700">
