@@ -2205,10 +2205,15 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
 
   const renderPrintSheetDocument = (snapshot: PrintReportSnapshot) => (
     <>
-      <div className="border-b-2 border-black pb-2 mb-3">
-        <h1 className="text-base font-bold tracking-wide text-center uppercase text-black">
-          LAPORAN SERAH TERIMA PENGEMBALIAN PAKET
-        </h1>
+      <div className="border-b-2 border-black pb-2 mb-2.5">
+        <div className="text-center text-black">
+          <div className="text-[11px] font-bold tracking-[0.18em] uppercase">
+            JNE Salatiga
+          </div>
+          <h1 className="text-base font-bold tracking-wide uppercase mt-0.5">
+            LAPORAN SERAH TERIMA PENGEMBALIAN PAKET
+          </h1>
+        </div>
         <div className="mt-2 flex flex-wrap justify-between gap-2 text-xs text-black">
           <div className="space-y-0.5">
             <div>
@@ -2222,10 +2227,34 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
               <strong>Petugas:</strong> {snapshot.petugasName || '-'}
             </div>
           </div>
-          <div className="text-right">
+          <div className="text-right space-y-0.5">
             <div>
               <strong>Tanggal cetak:</strong> {snapshot.printDateFormatted}
             </div>
+            <div className="tabular-nums">
+              <strong>Total paket:</strong> {snapshot.rows.length} resi
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="retur-print-signature-block mb-3 text-black">
+        <p className="text-[11px] mb-2">
+          Telah dilakukan serah terima paket return sebanyak{' '}
+          <strong className="tabular-nums">{snapshot.rows.length} resi</strong> sesuai rincian daftar terlampir di bawah ini:
+        </p>
+        <div className="grid grid-cols-2 gap-6 text-xs text-center">
+          <div className="border border-black px-3 py-2">
+            <div>Diserahkan oleh,</div>
+            <div className="h-12" />
+            <div>( .................... )</div>
+            <div className="mt-0.5 font-semibold">Kurir / Admin Gudang — JNE Salatiga</div>
+          </div>
+          <div className="border border-black px-3 py-2">
+            <div>Diterima oleh,</div>
+            <div className="h-12" />
+            <div>( .................... )</div>
+            <div className="mt-0.5 font-semibold">Pihak Seller</div>
           </div>
         </div>
       </div>
@@ -2259,21 +2288,8 @@ export const ReturWorkspace: React.FC<ReturWorkspaceProps> = ({
         </tbody>
       </table>
 
-      <div className="mt-3 text-xs font-bold text-black tabular-nums">
-        Total paket: {snapshot.rows.length} resi
-      </div>
-
-      <div className="mt-10 grid grid-cols-2 gap-12 text-xs text-center text-black">
-        <div>
-          <div>Diserahkan oleh,</div>
-          <div className="mt-16">( .................... )</div>
-          <div className="mt-1 font-semibold">Kurir / Admin Gudang</div>
-        </div>
-        <div>
-          <div>Diterima oleh,</div>
-          <div className="mt-16">( .................... )</div>
-          <div className="mt-1 font-semibold">Pihak Seller</div>
-        </div>
+      <div className="mt-2.5 text-[11px] font-semibold text-right text-black tabular-nums">
+        — Akhir Daftar • Total paket: {snapshot.rows.length} resi —
       </div>
     </>
   );

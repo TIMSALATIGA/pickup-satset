@@ -54,6 +54,16 @@
     page: retur-a4-portrait;
     width: 100%;
   }
+
+  body.printing-retur-report .retur-print-only thead {
+    display: table-header-group;
+  }
+
+  body.printing-retur-report .retur-print-only tr,
+  body.printing-retur-report .retur-print-only .retur-print-signature-block {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
 }
 
 /* --- Subtle Micro-Interactions (Transform & Opacity only, zero CLS) --- */
