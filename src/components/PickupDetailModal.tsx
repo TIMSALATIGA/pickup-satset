@@ -47,6 +47,25 @@ interface PickupDetailModalProps {
 type CorrectableStatus = 'pending' | 'assigned' | 'reassigned_needed' | 'failed';
 type CourierActionKind = 'picked_up' | 'failed' | 'mismatch';
 
+function formatShortPickupDate(date: Date | null | undefined, fallbackDateKey?: string): string {
+  if (date && !Number.isNaN(date.getTime())) {
+    return date.toLocaleDateString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  }
+  if (fallbackDateKey && /^\d{4}-\d{2}-\d{2}$/.test(fallbackDateKey)) {
+    const [y, m, d] = fallbackDateKey.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  }
+  return '';
+}
+
 export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
   pickup,
   currentUser,
@@ -273,6 +292,7 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
   };
 
   const statusMeta = STATUS_META[pickup.status];
+  const shortPickupDate = formatShortPickupDate(pickup.createdAt, pickup.dateKey);
   const waHref = `https://wa.me/${pickup.customerPhone.replace(/^0/, '62').replace(/\D/g, '')}`;
   const telHref = `tel:${pickup.customerPhone.replace(/\s+/g, '')}`;
   const mapsHref = `https://www.google.com/maps/search/?api=1&query=${pickup.lat},${pickup.lng}`;
@@ -282,10 +302,16 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
       <div className="w-full sm:max-w-2xl max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white border border-slate-200 shadow-xl overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50 shrink-0">
           <div>
-            <div className="flex items-center gap-2.5 text-xs text-slate-500">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
               <span className="font-mono font-semibold text-slate-900 tabular-nums">
                 {pickup.ticketCode}
               </span>
+              {shortPickupDate && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-medium text-slate-600 tabular-nums">{shortPickupDate}</span>
+                </>
+              )}
               {pickup.district && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -667,12 +693,15 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
                       )}
                       <p className="text-slate-600 mt-0.5">{log.note}</p>
                     </div>
-                    <span className="text-slate-400 font-mono tabular-nums shrink-0">
+                    <span className="text-slate-400 font-mono tabular-nums shrink-0 text-[11px]">
                       {log.timestamp
-                        ? log.timestamp.toLocaleTimeString('id-ID', {
+                        ? `${log.timestamp.toLocaleDateString('id-ID', {
+                            day: '2-digit',
+                            month: 'short',
+                          })} · ${log.timestamp.toLocaleTimeString('id-ID', {
                             hour: '2-digit',
                             minute: '2-digit',
-                          })
+                          })}`
                         : '--:--'}
                     </span>
                   </div>
@@ -687,7 +716,7 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900 flex items-center gap-2">
               <Lock className="w-4 h-4 shrink-0 text-amber-700" />
               <span>
-                Tugas masih terkunci. Tekan tombol <strong>Start</strong> di Rider &amp; Driver PWA
+                Tugas masih terkunci. Tekan tombol <strong>Start</strong> di menu Task Ready
                 terlebih dahulu untuk mengerjakan tugas ini.
               </span>
             </div>

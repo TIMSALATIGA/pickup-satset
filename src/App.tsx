@@ -99,7 +99,7 @@ const WORKSPACE_NAV: { id: WorkspaceView; label: string; icon: typeof ClipboardL
   { id: 'complaints', label: 'Complain & Undelivery', icon: MessageSquareWarning },
   { id: 'retur', label: 'Serah Terima Return', icon: PackageMinus },
   { id: 'customers', label: 'Buku Pelanggan', icon: BookUser },
-  { id: 'kurir', label: 'Tugas Lapangan', icon: Smartphone },
+  { id: 'kurir', label: 'Task Ready', icon: Smartphone },
   { id: 'admin', label: 'Monitoring Kurir', icon: PackageCheck },
   { id: 'atasan', label: 'Dashboard', icon: BarChart3 },
   { id: 'superadmin', label: 'Manajemen Akun', icon: Users },
@@ -1214,7 +1214,7 @@ export default function App() {
                     !isCourierShiftStarted
                   ) {
                     showToast(
-                      'Tugas masih terkunci. Tekan tombol Start terlebih dahulu di menu Tugas Lapangan.'
+                      'Tugas masih terkunci. Tekan tombol Start terlebih dahulu di menu Task Ready.'
                     );
                     return;
                   }
