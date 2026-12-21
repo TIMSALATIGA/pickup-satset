@@ -1,1685 +1,808 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  collection,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-} from 'firebase/firestore';
-import {
-  CalendarClock,
-  CheckCircle2,
-  ClipboardCopy,
-  Clock3,
-  History,
-  MessageSquarePlus,
-  MessageSquareWarning,
-  Plus,
+  BarChart3,
+  ChevronRight,
+  Clock,
+  Copy,
+  FilePlus2,
+  ListFilter,
+  RefreshCw,
   RotateCcw,
   Search,
-  Trash2,
-  UserCheck,
   X,
 } from 'lucide-react';
-import { OperationType, db, handleFirestoreError } from '../firebase';
 import {
-  addComplaintFollowUp,
-  createComplaintTicket,
-  deleteComplaintTicket,
-  getTodayDateKey,
-  mapComplaintFollowUp,
-  reopenComplaintTicket,
+  deleteUndeliveryItem,
+  fetchUndeliveryLogs,
+  saveUndeliveryFollowUp,
+  updateUndeliveryEntryDetails,
 } from '../services/firestoreService';
 import {
-  COMPLAINT_CATEGORY_LABELS,
-  COMPLAINT_CHANNEL_LABELS,
-  COMPLAINT_PRIORITY_META,
-  COMPLAINT_STATUS_META,
-  ComplaintCategory,
-  ComplaintChannel,
-  ComplaintFollowUp,
-  ComplaintFollowUpChannel,
-  ComplaintPriority,
-  ComplaintStatus,
-  ComplaintTicket,
-  FIELD_LIMITS,
-  FOLLOWUP_ACTION_LABELS,
-  FOLLOWUP_CHANNEL_LABELS,
-  FOLLOWUP_QUICK_TEMPLATES,
-  ROLE_LABELS,
-  SavedCustomer,
-  StaffAccount,
+  UNDELIVERY_ALL_STATUSES,
+  UndeliveryItem,
+  UndeliveryLog,
+  UndeliveryStatus,
   UserProfile,
-  canDeleteComplaints,
-  canReopenClosedComplaints,
-  isFieldAgentRole,
+  calculateUndeliveryAging,
+  formatUndeliveryDateDisplay,
+  getJakartaTodayMidday,
+  isUndeliveryClosed,
 } from '../types';
+import { UndeliveryApexTab } from './undelivery/UndeliveryApexTab';
+import { UndeliveryCloseModal } from './undelivery/UndeliveryCloseModal';
+import { UndeliveryDetailDrawer } from './undelivery/UndeliveryDetailDrawer';
+import { UndeliveryImportTab } from './undelivery/UndeliveryImportTab';
+import { UndeliveryReportTab } from './undelivery/UndeliveryReportTab';
+import { UNDELIVERY_STATUS_STYLE, copyToClipboard } from './undelivery/undeliveryUi';
+
+type UndeliveryTab = 'monitoring' | 'import' | 'apex' | 'report';
 
 interface ComplaintsWorkspaceProps {
   currentUser: UserProfile;
-  complaints: ComplaintTicket[];
-  staffAccounts: StaffAccount[];
-  savedCustomers: SavedCustomer[];
+  items: UndeliveryItem[];
+  onRefresh?: () => void;
   onNotify: (msg: string) => void;
 }
 
-type ComplaintStatusFilter = 'all' | 'active' | 'due_today_or_overdue' | ComplaintStatus;
-type ComplaintDueFilter = 'all' | 'overdue' | 'due_today' | 'due_or_overdue' | 'unscheduled';
-type ComplaintSortOption = 'urgency_due' | 'newest' | 'oldest' | 'priority_desc' | 'followups_desc';
-
-function formatDateTime(d: Date | null): string {
-  if (!d) return 'Baru saja';
-  return d.toLocaleString('id-ID', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function getDueStatusInfo(
-  nextFollowUpDate: string | undefined,
-  status: ComplaintStatus,
-  todayKey: string
-): { state: 'none' | 'overdue' | 'today' | 'upcoming'; label: string; textClass: string } {
-  if (status === 'resolved' || status === 'closed') {
-    return { state: 'none', label: 'Selesai', textClass: 'text-slate-400' };
-  }
-  const clean = (nextFollowUpDate || '').trim();
-  if (!clean) {
-    return { state: 'none', label: 'Belum dijadwalkan', textClass: 'text-slate-400' };
-  }
-  if (clean < todayKey) {
-    const todayMs = new Date(`${todayKey}T00:00:00`).getTime();
-    const dueMs = new Date(`${clean}T00:00:00`).getTime();
-    const diffDays = Math.max(1, Math.round((todayMs - dueMs) / (1000 * 60 * 60 * 24)));
-    return {
-      state: 'overdue',
-      label: `Terlambat ${diffDays} hari (${clean})`,
-      textClass: 'text-[#C83232] font-bold',
-    };
-  }
-  if (clean === todayKey) {
-    return {
-      state: 'today',
-      label: `Jadwal Hari Ini (${clean})`,
-      textClass: 'text-amber-700 font-bold',
-    };
-  }
-  return {
-    state: 'upcoming',
-    label: clean,
-    textClass: 'text-slate-700 font-medium',
-  };
-}
-
-function buildWhatsappFollowUpTemplate(complaint: ComplaintTicket): string {
-  const statusLabel = COMPLAINT_STATUS_META[complaint.status].label;
-  const lines = [
-    `*Update Penanganan Komplain JNE Salatiga*`,
-    `No. Tiket: *${complaint.ticketCode}*`,
-    `Pelanggan: ${complaint.customerName} (${complaint.customerPhone})`,
-    ...(complaint.awbNumber ? [`No. Resi: *${complaint.awbNumber}*`] : []),
-    ...(complaint.relatedPickupCode ? [`Ref. Pickup: ${complaint.relatedPickupCode}`] : []),
-    `Kategori: ${COMPLAINT_CATEGORY_LABELS[complaint.category]}`,
-    `Status Saat Ini: *${statusLabel}*`,
-    `Ringkasan: ${complaint.summary}`,
-  ];
-
-  if (complaint.resolutionNote && (complaint.status === 'resolved' || complaint.status === 'closed')) {
-    lines.push(`Hasil Penyelesaian: ${complaint.resolutionNote}`);
-  } else if (complaint.lastFollowUpNote) {
-    lines.push(`Update Terakhir: ${complaint.lastFollowUpNote}`);
-  }
-
-  if (
-    complaint.nextFollowUpDate &&
-    complaint.status !== 'resolved' &&
-    complaint.status !== 'closed'
-  ) {
-    lines.push(`Target Follow Up Berikutnya: ${complaint.nextFollowUpDate}`);
-  }
-
-  lines.push('', 'Terima kasih telah menghubungi Layanan Pelanggan JNE Cabang Salatiga.');
-  return lines.join('\n');
-}
+const INITIAL_TABLE_LIMIT = 100;
 
 export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
   currentUser,
-  complaints,
-  staffAccounts,
-  savedCustomers,
+  items,
+  onRefresh,
   onNotify,
 }) => {
-  const todayKey = getTodayDateKey();
+  const [activeTab, setActiveTab] = useState<UndeliveryTab>('monitoring');
 
-  const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState<ComplaintStatusFilter>('all');
-  const [categoryFilter, setCategoryFilter] = useState<'all' | ComplaintCategory>('all');
-  const [dueFilter, setDueFilter] = useState<ComplaintDueFilter>('all');
-  const [sortBy, setSortBy] = useState<ComplaintSortOption>('urgency_due');
+  // Monitoring filters
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('ACTIVE');
+  const [dateFilter, setDateFilter] = useState('');
+  const [agingFilter, setAgingFilter] = useState<'ALL' | '0_1' | '2_3' | '4_PLUS' | '7_PLUS'>(
+    'ALL'
+  );
+  const [fuFilter, setFuFilter] = useState<'ALL' | 'BELUM' | 'SUDAH'>('ALL');
+  const [sortFilter, setSortFilter] = useState<
+    'AGING_DESC' | 'DEFAULT' | 'AGING_ASC' | 'DATE_DESC'
+  >('AGING_DESC');
+  const [showAllRows, setShowAllRows] = useState(false);
 
-  // Create Modal state
-  const [createOpen, setCreateOpen] = useState(false);
-  const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
-  const [showCustomerSuggestions, setShowCustomerSuggestions] = useState(false);
-  const [awbNumber, setAwbNumber] = useState('');
-  const [category, setCategory] = useState<ComplaintCategory>('paket_terlambat');
-  const [priority, setPriority] = useState<ComplaintPriority>('normal');
-  const [sourceChannel, setSourceChannel] = useState<ComplaintChannel>('whatsapp');
-  const [description, setDescription] = useState('');
-  const [picUid, setPicUid] = useState(currentUser.uid);
-  const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState('');
+  // Selected item for Drawer & Quick Close Modal
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [drawerLogs, setDrawerLogs] = useState<UndeliveryLog[]>([]);
+  const [loadingLogs, setLoadingLogs] = useState(false);
 
-  // Detail & Follow-up Modal state
-  const [detailTargetId, setDetailTargetId] = useState<string | null>(null);
-  const [followups, setFollowups] = useState<ComplaintFollowUp[]>([]);
-  const [loadingFollowups, setLoadingFollowups] = useState(false);
+  const [closeTargetId, setCloseTargetId] = useState<string | null>(null);
+  const [closingQuick, setClosingQuick] = useState(false);
 
-  const [fuStatus, setFuStatus] = useState<ComplaintStatus>('in_progress');
-  const [fuPriority, setFuPriority] = useState<ComplaintPriority>('normal');
-  const [fuChannel, setFuChannel] = useState<ComplaintFollowUpChannel>('whatsapp');
-  const [fuNote, setFuNote] = useState('');
-  const [fuNextDate, setFuNextDate] = useState(todayKey);
-  const [fuPicUid, setFuPicUid] = useState('');
-  const [fuAwbNumber, setFuAwbNumber] = useState('');
-  const [fuPickupCode, setFuPickupCode] = useState('');
-  const [fuResolutionNote, setFuResolutionNote] = useState('');
-  const [savingFollowUp, setSavingFollowUp] = useState(false);
-  const [followUpError, setFollowUpError] = useState('');
+  const itemsById = useMemo(() => {
+    const map = new Map<string, UndeliveryItem>();
+    for (const it of items) map.set(it.id, it);
+    return map;
+  }, [items]);
 
-  // Reopen & Delete states inside Detail Modal
-  const [reopenReason, setReopenReason] = useState('');
-  const [reopeningTicket, setReopeningTicket] = useState(false);
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
-  const [deletingTicket, setDeletingTicket] = useState(false);
+  const selectedItem = selectedItemId ? itemsById.get(selectedItemId) || null : null;
+  const closeTarget = closeTargetId ? itemsById.get(closeTargetId) || null : null;
 
-  const officeStaffOptions = useMemo(() => {
-    const map = new Map<string, { uid: string; label: string }>();
-    map.set(currentUser.uid, {
-      uid: currentUser.uid,
-      label: `${currentUser.displayName} (${ROLE_LABELS[currentUser.role]})`,
-    });
-    for (const s of staffAccounts) {
-      if (!s.isActive || isFieldAgentRole(s.role)) continue;
-      const targetUid = (s.linkedUid || s.id).trim();
-      if (!targetUid) continue;
-      if (!map.has(targetUid)) {
-        map.set(targetUid, {
-          uid: targetUid,
-          label: `${s.displayName} (${ROLE_LABELS[s.role]})`,
-        });
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label));
-  }, [currentUser, staffAccounts]);
+  const todayMidday = useMemo(() => getJakartaTodayMidday(), []);
 
-  const activeDetail = useMemo(() => {
-    if (!detailTargetId) return null;
-    return complaints.find((c) => c.id === detailTargetId) ?? null;
-  }, [detailTargetId, complaints]);
-
-  // Real-time follow-up chronology listener for the active detail modal
-  useEffect(() => {
-    if (!detailTargetId) {
-      setFollowups([]);
-      return;
-    }
-
-    setLoadingFollowups(true);
-    const q = query(
-      collection(db, 'complaints', detailTargetId, 'followups'),
-      orderBy('timestamp', 'desc'),
-      limit(50)
-    );
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        setFollowups(snap.docs.map((d) => mapComplaintFollowUp(d.id, d.data())));
-        setLoadingFollowups(false);
-      },
-      (err) => {
-        setLoadingFollowups(false);
-        handleFirestoreError(err, OperationType.LIST, `complaints/${detailTargetId}/followups`);
-      }
-    );
-    return unsub;
-  }, [detailTargetId]);
-
-  // Sync follow-up form defaults whenever switching to a different complaint
-  useEffect(() => {
-    if (!activeDetail) return;
-    setFuStatus(activeDetail.status === 'open' ? 'in_progress' : activeDetail.status);
-    setFuPriority(activeDetail.priority);
-    setFuChannel('whatsapp');
-    setFuNote('');
-    setFuNextDate(activeDetail.nextFollowUpDate || todayKey);
-    setFuPicUid(activeDetail.picUid || currentUser.uid);
-    setFuAwbNumber(activeDetail.awbNumber || '');
-    setFuPickupCode(activeDetail.relatedPickupCode || '');
-    setFuResolutionNote(activeDetail.resolutionNote || '');
-    setFollowUpError('');
-    setReopenReason('');
-    setConfirmDeleteOpen(false);
-  }, [activeDetail?.id, currentUser.uid, todayKey]);
-
-  const kpiStats = useMemo(() => {
-    let activeCount = 0;
-    let dueCount = 0;
-    let overdueCount = 0;
-    let escalatedOrUrgentCount = 0;
-    let doneCount = 0;
-
-    for (const c of complaints) {
-      const isDone = c.status === 'resolved' || c.status === 'closed';
-      if (isDone) {
-        doneCount++;
-        continue;
-      }
-      activeCount++;
-      if (c.nextFollowUpDate && c.nextFollowUpDate <= todayKey) {
-        dueCount++;
-        if (c.nextFollowUpDate < todayKey) {
-          overdueCount++;
-        }
-      }
-      if (c.status === 'escalated' || c.priority === 'urgent') {
-        escalatedOrUrgentCount++;
-      }
-    }
-
-    return {
-      activeCount,
-      dueCount,
-      overdueCount,
-      escalatedOrUrgentCount,
-      doneCount,
+  // KPI stats across all records
+  const stats = useMemo(() => {
+    const counts: Record<UndeliveryStatus, number> = {
+      OPEN: 0,
+      'IN PROGRESS': 0,
+      'SUKSES TERKIRIM': 0,
+      RETURN: 0,
+      'CLOSED - KENDALA': 0,
     };
-  }, [complaints, todayKey]);
+    for (const it of items) {
+      counts[it.statusMonitoring] = (counts[it.statusMonitoring] || 0) + 1;
+    }
+    const total = items.length;
+    const pct = (val: number) => (total > 0 ? `${Math.round((val / total) * 100)}%` : '0%');
+    return { counts, total, pct };
+  }, [items]);
 
-  const customerSuggestions = useMemo(() => {
-    const q = customerName.trim().toLowerCase();
-    if (!q || q.length < 2) return [];
-    return savedCustomers
-      .filter(
-        (c) =>
-          c.customerName.toLowerCase().includes(q) ||
-          c.customerPhone.toLowerCase().includes(q) ||
-          c.address.toLowerCase().includes(q)
-      )
-      .slice(0, 6);
-  }, [customerName, savedCustomers]);
+  // Filtered & sorted rows
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
 
-  const filteredComplaints = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
-    const priorityRank: Record<ComplaintPriority, number> = {
-      urgent: 3,
-      high: 2,
-      normal: 1,
-    };
+    const matched = items.filter((r) => {
+      let matchStatus = false;
+      if (statusFilter === 'ALL') matchStatus = true;
+      else if (statusFilter === 'ACTIVE') matchStatus = !isUndeliveryClosed(r.statusMonitoring);
+      else if (statusFilter === 'ALL_CLOSED') matchStatus = isUndeliveryClosed(r.statusMonitoring);
+      else matchStatus = r.statusMonitoring === statusFilter;
 
-    const list = complaints.filter((c) => {
-      const isDone = c.status === 'resolved' || c.status === 'closed';
-
-      if (statusFilter === 'active' && isDone) return false;
-      if (
-        statusFilter === 'due_today_or_overdue' &&
-        (isDone || !c.nextFollowUpDate || c.nextFollowUpDate > todayKey)
-      ) {
-        return false;
-      }
-      if (
-        statusFilter !== 'all' &&
-        statusFilter !== 'active' &&
-        statusFilter !== 'due_today_or_overdue' &&
-        c.status !== statusFilter
-      ) {
-        return false;
-      }
-
-      if (categoryFilter !== 'all' && c.category !== categoryFilter) {
-        return false;
-      }
-
-      if (dueFilter === 'overdue') {
-        if (isDone || !c.nextFollowUpDate || c.nextFollowUpDate >= todayKey) return false;
-      } else if (dueFilter === 'due_today') {
-        if (isDone || c.nextFollowUpDate !== todayKey) return false;
-      } else if (dueFilter === 'due_or_overdue') {
-        if (isDone || !c.nextFollowUpDate || c.nextFollowUpDate > todayKey) return false;
-      } else if (dueFilter === 'unscheduled') {
-        if (isDone || Boolean(c.nextFollowUpDate)) return false;
-      }
+      if (!matchStatus) return false;
 
       if (q) {
-        const hay = [
-          c.ticketCode,
-          c.customerName,
-          c.customerPhone,
-          c.awbNumber || '',
-          c.relatedPickupCode || '',
-          c.summary,
-          c.picName || '',
-          c.lastFollowUpNote || '',
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
+        const hit =
+          r.awb.toLowerCase().includes(q) ||
+          r.shipper.toLowerCase().includes(q) ||
+          r.consignee.toLowerCase().includes(q) ||
+          r.dest.toLowerCase().includes(q) ||
+          r.lastUpdateSistem.toLowerCase().includes(q) ||
+          r.lastFollowUp.toLowerCase().includes(q) ||
+          r.remarkSistem.toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+
+      if (dateFilter && r.tglEntry !== dateFilter) return false;
+
+      if (agingFilter !== 'ALL') {
+        const { days } = calculateUndeliveryAging(r.tglEntry, todayMidday);
+        if (agingFilter === '0_1' && !(days >= 0 && days <= 1)) return false;
+        if (agingFilter === '2_3' && !(days >= 2 && days <= 3)) return false;
+        if (agingFilter === '4_PLUS' && days < 4) return false;
+        if (agingFilter === '7_PLUS' && days < 7) return false;
+      }
+
+      if (fuFilter !== 'ALL') {
+        const hasFu = r.lastFollowUp.trim() !== '';
+        if (fuFilter === 'BELUM' && hasFu) return false;
+        if (fuFilter === 'SUDAH' && !hasFu) return false;
       }
 
       return true;
     });
 
-    const sorted = [...list];
-    sorted.sort((a, b) => {
-      if (sortBy === 'newest') {
-        return (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0);
-      }
-      if (sortBy === 'oldest') {
-        return (a.createdAt?.getTime() || 0) - (b.createdAt?.getTime() || 0);
-      }
-      if (sortBy === 'priority_desc') {
-        const diff = priorityRank[b.priority] - priorityRank[a.priority];
-        if (diff !== 0) return diff;
-        return (b.updatedAt?.getTime() || 0) - (a.updatedAt?.getTime() || 0);
-      }
-      if (sortBy === 'followups_desc') {
-        if (b.followUpCount !== a.followUpCount) return b.followUpCount - a.followUpCount;
-        return (b.updatedAt?.getTime() || 0) - (a.updatedAt?.getTime() || 0);
-      }
+    const prio = (st: UndeliveryStatus) => {
+      if (st === 'OPEN') return 0;
+      if (st === 'IN PROGRESS') return 1;
+      return 2;
+    };
 
-      // Default: urgency_due (active before done -> overdue/today first -> higher priority -> updated desc)
-      const aDone = a.status === 'resolved' || a.status === 'closed';
-      const bDone = b.status === 'resolved' || b.status === 'closed';
-      if (aDone !== bDone) return aDone ? 1 : -1;
-
-      const aDueScore = !a.nextFollowUpDate
-        ? 3
-        : a.nextFollowUpDate < todayKey
-          ? 0
-          : a.nextFollowUpDate === todayKey
-            ? 1
-            : 2;
-      const bDueScore = !b.nextFollowUpDate
-        ? 3
-        : b.nextFollowUpDate < todayKey
-          ? 0
-          : b.nextFollowUpDate === todayKey
-            ? 1
-            : 2;
-      if (aDueScore !== bDueScore) return aDueScore - bDueScore;
-
-      const pDiff = priorityRank[b.priority] - priorityRank[a.priority];
+    matched.sort((a, b) => {
+      const pDiff = prio(a.statusMonitoring) - prio(b.statusMonitoring);
       if (pDiff !== 0) return pDiff;
 
-      return (b.updatedAt?.getTime() || 0) - (a.updatedAt?.getTime() || 0);
+      if (sortFilter === 'AGING_DESC') {
+        const agA = calculateUndeliveryAging(a.tglEntry, todayMidday).days;
+        const agB = calculateUndeliveryAging(b.tglEntry, todayMidday).days;
+        return agB - agA;
+      }
+      if (sortFilter === 'AGING_ASC') {
+        const agA = calculateUndeliveryAging(a.tglEntry, todayMidday).days;
+        const agB = calculateUndeliveryAging(b.tglEntry, todayMidday).days;
+        return agA - agB;
+      }
+      if (sortFilter === 'DATE_DESC') {
+        const dA = a.tglEntry ? Number(a.tglEntry.replace(/-/g, '')) : 0;
+        const dB = b.tglEntry ? Number(b.tglEntry.replace(/-/g, '')) : 0;
+        return dB - dA;
+      }
+      return 0;
     });
 
-    return sorted;
-  }, [complaints, searchTerm, statusFilter, categoryFilter, dueFilter, sortBy, todayKey]);
+    return matched;
+  }, [items, searchQuery, statusFilter, dateFilter, agingFilter, fuFilter, sortFilter, todayMidday]);
 
-  const hasActiveFilters =
-    searchTerm.trim() !== '' ||
-    statusFilter !== 'all' ||
-    categoryFilter !== 'all' ||
-    dueFilter !== 'all' ||
-    sortBy !== 'urgency_due';
+  const visibleItems = showAllRows ? filteredItems : filteredItems.slice(0, INITIAL_TABLE_LIMIT);
 
-  const resetFilters = () => {
-    setSearchTerm('');
-    setStatusFilter('all');
-    setCategoryFilter('all');
-    setDueFilter('all');
-    setSortBy('urgency_due');
-  };
+  const loadLogsForItem = useCallback(
+    async (awbId: string) => {
+      setLoadingLogs(true);
+      try {
+        const logs = await fetchUndeliveryLogs(awbId);
+        setDrawerLogs(logs);
+      } catch (err) {
+        setDrawerLogs([]);
+        onNotify(err instanceof Error ? err.message : 'Gagal memuat riwayat resi.');
+      } finally {
+        setLoadingLogs(false);
+      }
+    },
+    [onNotify]
+  );
 
-  const resetCreateForm = () => {
-    setCustomerName('');
-    setCustomerPhone('');
-    setAwbNumber('');
-    setCategory('paket_terlambat');
-    setPriority('normal');
-    setSourceChannel('whatsapp');
-    setDescription('');
-    setPicUid(currentUser.uid);
-    setCreateError('');
-    setShowCustomerSuggestions(false);
-  };
-
-  const handleCreateSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (creating) return;
-    setCreateError('');
-
-    const cleanDescription = description.trim();
-    if (cleanDescription.length < 5) {
-      setCreateError('Keluhan minimal 5 karakter.');
-      return;
+  useEffect(() => {
+    if (selectedItemId) {
+      loadLogsForItem(selectedItemId);
+    } else {
+      setDrawerLogs([]);
     }
+  }, [selectedItemId, loadLogsForItem]);
 
-    const normalizedSingleLine = cleanDescription.replace(/\s+/g, ' ').trim();
-    const firstValidLine = (
-      cleanDescription
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .find((line) => line.length >= 3) || normalizedSingleLine
-    ).trim();
-    const derivedSummary = firstValidLine.slice(0, FIELD_LIMITS.complaintSummaryMax);
+  const handleQuickFilterKpi = (status: UndeliveryStatus) => {
+    setActiveTab('monitoring');
+    setStatusFilter((prev) => (prev === status ? 'ACTIVE' : status));
+    setShowAllRows(false);
+  };
 
-    setCreating(true);
+  const handleResetFilters = () => {
+    setSearchQuery('');
+    setStatusFilter('ACTIVE');
+    setDateFilter('');
+    setAgingFilter('ALL');
+    setFuFilter('ALL');
+    setSortFilter('AGING_DESC');
+    setShowAllRows(false);
+  };
 
-    const selectedPic = officeStaffOptions.find((o) => o.uid === picUid);
-    const picNameOnly = selectedPic ? selectedPic.label.replace(/\s*\([^)]+\)\s*$/, '') : '';
+  const handleCopyAwb = async (awb: string) => {
+    const ok = await copyToClipboard(awb);
+    onNotify(ok ? `No. Resi ${awb} disalin ke clipboard.` : 'Gagal menyalin No. Resi.');
+  };
 
+  const handleQuickCloseConfirm = async (payload: {
+    statusMonitoring: UndeliveryStatus;
+    lastUpdateSistem: string;
+    catatan: string;
+  }) => {
+    if (!closeTarget) return;
+    setClosingQuick(true);
     try {
-      const res = await createComplaintTicket(currentUser, {
-        customerName,
-        customerPhone,
-        awbNumber,
-        category,
-        priority,
-        sourceChannel,
-        summary: derivedSummary,
-        description: cleanDescription,
-        picUid,
-        picName: picNameOnly,
+      await saveUndeliveryFollowUp(currentUser, {
+        item: closeTarget,
+        statusMonitoring: payload.statusMonitoring,
+        lastUpdateSistem: payload.lastUpdateSistem,
+        catatan: payload.catatan,
+        source: 'quick_close',
       });
-      setCreateOpen(false);
-      resetCreateForm();
-      setDetailTargetId(res.complaintId);
-      onNotify(`Tiket komplain ${res.ticketCode} berhasil dibuat.`);
+      onNotify(`Tiket ${closeTarget.awb} berhasil ditutup (${payload.statusMonitoring}).`);
+      const wasSelected = selectedItemId === closeTarget.id;
+      setCloseTargetId(null);
+      if (wasSelected) {
+        await loadLogsForItem(closeTarget.id);
+      }
     } catch (err) {
-      setCreateError(err instanceof Error ? err.message : 'Gagal membuat tiket komplain.');
+      onNotify(err instanceof Error ? err.message : 'Gagal menutup tiket.');
     } finally {
-      setCreating(false);
+      setClosingQuick(false);
     }
   };
 
-  const handleCopyWhatsapp = async (complaint: ComplaintTicket) => {
-    const text = buildWhatsappFollowUpTemplate(complaint);
+  const handleDrawerSaveFollowUp = async (payload: {
+    item: UndeliveryItem;
+    statusMonitoring: UndeliveryStatus;
+    lastUpdateSistem: string;
+    catatan: string;
+    isQuickClose?: boolean;
+  }) => {
     try {
-      await navigator.clipboard.writeText(text);
-      onNotify(`Format update WhatsApp untuk ${complaint.ticketCode} disalin ke clipboard.`);
-    } catch {
-      onNotify('Tidak dapat mengakses clipboard browser. Silakan salin manual.');
-    }
-  };
-
-  const handleSaveFollowUp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeDetail || savingFollowUp) return;
-    setFollowUpError('');
-    setSavingFollowUp(true);
-
-    const selectedPic = officeStaffOptions.find((o) => o.uid === fuPicUid);
-    const picNameOnly = selectedPic ? selectedPic.label.replace(/\s*\([^)]+\)\s*$/, '') : '';
-
-    try {
-      await addComplaintFollowUp(currentUser, activeDetail, {
-        status: fuStatus,
-        priority: fuPriority,
-        channel: fuChannel,
-        note: fuNote,
-        nextFollowUpDate: fuNextDate,
-        picUid: fuPicUid,
-        picName: picNameOnly,
-        awbNumber: fuAwbNumber,
-        relatedPickupCode: fuPickupCode,
-        resolutionNote: fuResolutionNote,
+      const nextStatus = await saveUndeliveryFollowUp(currentUser, {
+        item: payload.item,
+        statusMonitoring: payload.statusMonitoring,
+        lastUpdateSistem: payload.lastUpdateSistem,
+        catatan: payload.catatan,
+        source: payload.isQuickClose ? 'quick_close' : 'manual',
       });
-      setFuNote('');
       onNotify(
-        `Follow up untuk ${activeDetail.ticketCode} tersimpan (${COMPLAINT_STATUS_META[fuStatus].label}).`
+        payload.isQuickClose
+          ? `Tiket ${payload.item.awb} berhasil ditutup (${nextStatus}).`
+          : `Update untuk ${payload.item.awb} berhasil disimpan (${nextStatus}).`
       );
+      await loadLogsForItem(payload.item.id);
     } catch (err) {
-      setFollowUpError(err instanceof Error ? err.message : 'Gagal menyimpan follow up.');
-    } finally {
-      setSavingFollowUp(false);
+      onNotify(err instanceof Error ? err.message : 'Gagal menyimpan update follow up.');
     }
   };
 
-  const handleReopenTicket = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeDetail || reopeningTicket) return;
-    setFollowUpError('');
-    setReopeningTicket(true);
-
+  const handleDrawerSaveDetails = async (
+    item: UndeliveryItem,
+    updates: {
+      tglEntry: string;
+      shipper: string;
+      consignee: string;
+      dest: string;
+      service: string;
+      remarkSistem: string;
+    }
+  ) => {
     try {
-      await reopenComplaintTicket(currentUser, activeDetail, reopenReason);
-      setReopenReason('');
-      onNotify(`Tiket ${activeDetail.ticketCode} dibuka ulang untuk follow up lanjutan.`);
+      await updateUndeliveryEntryDetails(currentUser, item, updates);
+      onNotify(`Koreksi data ${item.awb} disimpan. Aging diperbarui otomatis.`);
+      await loadLogsForItem(item.id);
     } catch (err) {
-      setFollowUpError(err instanceof Error ? err.message : 'Gagal membuka ulang tiket.');
-    } finally {
-      setReopeningTicket(false);
+      onNotify(err instanceof Error ? err.message : 'Gagal menyimpan koreksi data.');
     }
   };
 
-  const handleConfirmDelete = async () => {
-    if (!activeDetail || deletingTicket) return;
-    setFollowUpError('');
-    setDeletingTicket(true);
-    const code = activeDetail.ticketCode;
-
+  const handleDeleteItem = async (item: UndeliveryItem) => {
     try {
-      await deleteComplaintTicket(currentUser, activeDetail.id);
-      setDetailTargetId(null);
-      setConfirmDeleteOpen(false);
-      onNotify(`Tiket komplain ${code} berhasil dihapus.`);
+      await deleteUndeliveryItem(currentUser, item.id);
+      onNotify(`Resi ${item.awb} berhasil dihapus dari monitoring.`);
+      setSelectedItemId(null);
     } catch (err) {
-      setFollowUpError(err instanceof Error ? err.message : 'Gagal menghapus tiket komplain.');
-    } finally {
-      setDeletingTicket(false);
+      onNotify(err instanceof Error ? err.message : 'Gagal menghapus resi.');
     }
   };
 
-  const isTerminalActive =
-    activeDetail?.status === 'resolved' || activeDetail?.status === 'closed';
-  const isClosedActive = activeDetail?.status === 'closed';
-  const canReopen = canReopenClosedComplaints(currentUser.role);
-  const canDelete = canDeleteComplaints(currentUser.role);
+  const tabs: Array<{ id: UndeliveryTab; label: string; icon: typeof ListFilter }> = [
+    { id: 'monitoring', label: 'Monitoring', icon: ListFilter },
+    { id: 'import', label: 'Input & Import', icon: FilePlus2 },
+    { id: 'apex', label: 'Sync APEX', icon: RefreshCw },
+    { id: 'report', label: 'Laporan', icon: BarChart3 },
+  ];
 
   return (
-    <div className="space-y-6">
-      {/* Header & Action */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="mx-auto w-full max-w-[1440px] space-y-5">
+      {/* Header & Sub-Navigation */}
+      <div className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 lg:flex-row lg:items-center">
         <div>
-          <h1 className="text-xl font-extrabold text-[#0F3D4C] tracking-tight">
-            Tiket Komplain &amp; Follow Up CS
-          </h1>
-          <p className="text-xs text-slate-600 mt-1">
-            Kelola aduan pelanggan, jadwal follow up harian, PIC penanganan, dan kronologi penyelesaian.
+          <h2 className="text-lg font-extrabold tracking-tight text-[#0A2C37] sm:text-xl">
+            Complain &amp; Undelivery Control
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Monitoring resi kendala, import Excel/CSV, sync APEX &amp; riwayat follow up • JNE
+            Salatiga
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            resetCreateForm();
-            setCreateOpen(true);
-          }}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#C83232] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#A82424] transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          Buat Tiket Komplain
-        </button>
-      </div>
-
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <button
-          type="button"
-          onClick={() => setStatusFilter('active')}
-          className="text-left rounded-xl border border-slate-200 bg-white p-4 hover:border-[#0F3D4C]/40 transition-colors"
-        >
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
-            <span>Kasus Aktif</span>
-            <MessageSquareWarning className="w-4 h-4 text-[#0F3D4C]" />
-          </div>
-          <div className="mt-2 text-2xl font-extrabold text-[#0F3D4C] tabular-nums">
-            {kpiStats.activeCount}
-          </div>
-          <div className="mt-1 text-[11px] text-slate-500">
-            Terbuka, diproses, atau menunggu info
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setStatusFilter('all');
-            setDueFilter('due_or_overdue');
-          }}
-          className="text-left rounded-xl border border-slate-200 bg-white p-4 hover:border-amber-400 transition-colors"
-        >
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
-            <span>Jatuh Tempo Follow Up</span>
-            <CalendarClock className="w-4 h-4 text-amber-600" />
-          </div>
-          <div className="mt-2 text-2xl font-extrabold text-amber-700 tabular-nums">
-            {kpiStats.dueCount}
-          </div>
-          <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
-            {kpiStats.overdueCount > 0 ? (
-              <span className="text-[#C83232] font-semibold">
-                {kpiStats.overdueCount} lewat jadwal
-              </span>
-            ) : (
-              'Jadwal hari ini & tertunda'
-            )}
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setStatusFilter('escalated')}
-          className="text-left rounded-xl border border-slate-200 bg-white p-4 hover:border-[#C83232]/40 transition-colors"
-        >
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
-            <span>Eskalasi / Urgent</span>
-            <Clock3 className="w-4 h-4 text-[#C83232]" />
-          </div>
-          <div className="mt-2 text-2xl font-extrabold text-[#C83232] tabular-nums">
-            {kpiStats.escalatedOrUrgentCount}
-          </div>
-          <div className="mt-1 text-[11px] text-slate-500">
-            Butuh atensi hub / prioritas kritis
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setStatusFilter('resolved')}
-          className="text-left rounded-xl border border-slate-200 bg-white p-4 hover:border-emerald-400 transition-colors"
-        >
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
-            <span>Selesai / Ditutup</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-          </div>
-          <div className="mt-2 text-2xl font-extrabold text-emerald-700 tabular-nums">
-            {kpiStats.doneCount}
-          </div>
-          <div className="mt-1 text-[11px] text-slate-500">
-            Sudah terselesaikan dengan catatan solusi
-          </div>
-        </button>
-      </div>
-
-      {/* Filter & Search Bar + Table */}
-      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="p-4 border-b border-slate-200 space-y-3 bg-slate-50/70">
-          <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
-            <div className="relative flex-1 min-w-0">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Cari no. tiket (CMP-...), nama/WA pelanggan, no. resi, atau PIC..."
-                className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F3D4C] focus:outline-none"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as ComplaintStatusFilter)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
-              >
-                <option value="all">Semua Status ({complaints.length})</option>
-                <option value="active">Hanya Kasus Aktif ({kpiStats.activeCount})</option>
-                <option value="open">Tiket Baru</option>
-                <option value="in_progress">Diproses / Cek Tim</option>
-                <option value="waiting_customer">Menunggu Info Pelanggan</option>
-                <option value="escalated">Eskalasi Hub / Pusat</option>
-                <option value="resolved">Selesai (Perlu Konfirmasi)</option>
-                <option value="closed">Ditutup</option>
-              </select>
-
-              <select
-                value={categoryFilter}
-                onChange={(e) =>
-                  setCategoryFilter(e.target.value as 'all' | ComplaintCategory)
-                }
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
-              >
-                <option value="all">Semua Kategori</option>
-                {(Object.keys(COMPLAINT_CATEGORY_LABELS) as ComplaintCategory[]).map((cat) => (
-                  <option key={cat} value={cat}>
-                    {COMPLAINT_CATEGORY_LABELS[cat]}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={dueFilter}
-                onChange={(e) => setDueFilter(e.target.value as ComplaintDueFilter)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
-              >
-                <option value="all">Semua Jadwal Follow Up</option>
-                <option value="due_or_overdue">Hari Ini &amp; Lewat Jadwal</option>
-                <option value="overdue">Lewat Jadwal (Overdue)</option>
-                <option value="due_today">Jadwal Hari Ini</option>
-                <option value="unscheduled">Belum Dijadwalkan</option>
-              </select>
-
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as ComplaintSortOption)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
-              >
-                <option value="urgency_due">Urutkan: Prioritas &amp; Jadwal</option>
-                <option value="newest">Terbaru Dibuat</option>
-                <option value="oldest">Terlama Dibuat</option>
-                <option value="priority_desc">Tingkat Urgensi</option>
-                <option value="followups_desc">Follow Up Terbanyak</option>
-              </select>
-
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Reset
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
-            <span>
-              Menampilkan <strong className="text-slate-800">{filteredComplaints.length}</strong> dari{' '}
-              {complaints.length} tiket komplain
-            </span>
-            <span>Klik baris atau tombol Follow Up untuk melihat kronologi &amp; mencatat progres</span>
-          </div>
-        </div>
-
-        {filteredComplaints.length === 0 ? (
-          <div className="p-10 text-center space-y-2">
-            <p className="text-sm font-semibold text-slate-700">
-              {complaints.length === 0
-                ? 'Belum ada tiket komplain yang tercatat'
-                : 'Tidak ada tiket komplain yang cocok dengan filter'}
-            </p>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">
-              {complaints.length === 0
-                ? 'Klik tombol Buat Tiket Komplain untuk mulai mencatat aduan pelanggan, menghubungkan no. resi, dan menjadwalkan follow up.'
-                : 'Coba ubah filter status, jadwal follow up, atau kata kunci pencarian.'}
-            </p>
-            {complaints.length === 0 ? (
+        <nav className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:pb-0">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
               <button
+                key={tab.id}
                 type="button"
-                onClick={() => {
-                  resetCreateForm();
-                  setCreateOpen(true);
-                }}
-                className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-[#0F3D4C] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#0A2C37]"
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition ${
+                  isActive
+                    ? 'bg-[#0F3D4C] text-white shadow-sm'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-[#0A2C37]'
+                }`}
               >
-                <Plus className="w-3.5 h-3.5" />
-                Buat Tiket Pertama
+                <Icon className="h-3.5 w-3.5" />
+                <span>{tab.label}</span>
               </button>
-            ) : (
-              hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Reset Filter
-                </button>
-              )
-            )}
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  <th className="py-3 px-4">Tiket &amp; Masalah</th>
-                  <th className="py-3 px-4">Pelanggan &amp; Resi</th>
-                  <th className="py-3 px-4">Status &amp; Prioritas</th>
-                  <th className="py-3 px-4">Jadwal Follow Up &amp; PIC</th>
-                  <th className="py-3 px-4 text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {filteredComplaints.map((item) => {
-                  const statusMeta = COMPLAINT_STATUS_META[item.status];
-                  const prioMeta = COMPLAINT_PRIORITY_META[item.priority];
-                  const dueInfo = getDueStatusInfo(item.nextFollowUpDate, item.status, todayKey);
-                  return (
-                    <tr
-                      key={item.id}
-                      onClick={() => setDetailTargetId(item.id)}
-                      className="hover:bg-slate-50/90 cursor-pointer transition-colors"
-                    >
-                      <td className="py-3.5 px-4 align-top max-w-xs">
-                        <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#0F3D4C] tabular-nums">
-                          <span>{item.ticketCode}</span>
-                          <span className="text-slate-300" aria-hidden="true">
-                            ·
-                          </span>
-                          <span className="font-sans font-medium text-slate-500">
-                            {COMPLAINT_CHANNEL_LABELS[item.sourceChannel]}
-                          </span>
-                        </div>
-                        <div className="mt-1 font-bold text-slate-900 line-clamp-2">
-                          {item.summary}
-                        </div>
-                        {item.lastFollowUpNote ? (
-                          <div className="mt-1 text-[11px] text-slate-500 line-clamp-1">
-                            Update: {item.lastFollowUpNote}
-                          </div>
-                        ) : (
-                          <div className="mt-1 text-[11px] text-slate-400 line-clamp-1">
-                            {item.description}
-                          </div>
-                        )}
-                      </td>
-
-                      <td className="py-3.5 px-4 align-top">
-                        <div className="font-semibold text-slate-900">{item.customerName}</div>
-                        <div className="text-[11px] font-mono text-slate-600 tabular-nums mt-0.5">
-                          {item.customerPhone}
-                        </div>
-                        {(item.awbNumber || item.relatedPickupCode) && (
-                          <div className="mt-1 text-[11px] font-mono text-slate-500 tabular-nums space-y-0.5">
-                            {item.awbNumber && <div>Resi: {item.awbNumber}</div>}
-                            {item.relatedPickupCode && (
-                              <div>Pickup: {item.relatedPickupCode}</div>
-                            )}
-                          </div>
-                        )}
-                      </td>
-
-                      <td className="py-3.5 px-4 align-top">
-                        <div className={`font-bold ${statusMeta.textClass}`}>{statusMeta.label}</div>
-                        <div className="mt-1 flex items-center gap-1.5 text-[11px]">
-                          <span className={`font-semibold ${prioMeta.textClass}`}>
-                            {prioMeta.label}
-                          </span>
-                          <span className="text-slate-300" aria-hidden="true">
-                            ·
-                          </span>
-                          <span className="text-slate-600">
-                            {COMPLAINT_CATEGORY_LABELS[item.category]}
-                          </span>
-                        </div>
-                        <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                          {item.followUpCount} kali follow up
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-4 align-top">
-                        <div className={`text-[11px] tabular-nums ${dueInfo.textClass}`}>
-                          {dueInfo.label}
-                        </div>
-                        <div className="mt-1 text-[11px] text-slate-600">
-                          PIC: <strong className="text-slate-800">{item.picName || 'Belum ditentukan'}</strong>
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
-                          Update: {formatDateTime(item.updatedAt)}
-                        </div>
-                      </td>
-
-                      <td
-                        className="py-3.5 px-4 align-top text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleCopyWhatsapp(item)}
-                            title="Salin format WA Follow Up"
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
-                          >
-                            <ClipboardCopy className="w-3.5 h-3.5" />
-                            WA
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDetailTargetId(item.id)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[#0F3D4C] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A2C37] whitespace-nowrap shrink-0"
-                          >
-                            <MessageSquarePlus className="w-3.5 h-3.5" />
-                            Follow Up
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+            );
+          })}
+        </nav>
       </div>
 
-      {/* Create Complaint Modal */}
-      {createOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-2xl max-h-[92vh] flex flex-col rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 bg-[#0F3D4C] text-white flex items-center justify-between shrink-0">
-              <div>
-                <h2 className="text-sm font-extrabold">Buat Tiket Komplain Pelanggan</h2>
-                <p className="text-[11px] text-slate-200 mt-0.5">
-                  Catat aduan baru, tautkan nomor resi bila ada, dan tentukan PIC penanganan.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="relative">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nama Pelanggan *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={FIELD_LIMITS.customerNameMax}
-                    value={customerName}
-                    onFocus={() => setShowCustomerSuggestions(true)}
-                    onBlur={() => setTimeout(() => setShowCustomerSuggestions(false), 180)}
-                    onChange={(e) => {
-                      setCustomerName(e.target.value);
-                      setShowCustomerSuggestions(true);
-                    }}
-                    placeholder="Ketik nama untuk cari di Buku Pelanggan..."
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
-                  />
-                  {showCustomerSuggestions && customerSuggestions.length > 0 && (
-                    <div className="absolute left-0 right-0 top-full z-20 mt-1 rounded-lg border border-slate-200 bg-white shadow-lg max-h-48 overflow-y-auto divide-y divide-slate-100">
-                      {customerSuggestions.map((cust) => (
-                        <button
-                          key={cust.id}
-                          type="button"
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            setCustomerName(cust.customerName);
-                            setCustomerPhone(cust.customerPhone);
-                            setShowCustomerSuggestions(false);
-                          }}
-                          className="w-full text-left px-3 py-2 hover:bg-slate-50 text-xs"
-                        >
-                          <div className="font-bold text-slate-900">{cust.customerName}</div>
-                          <div className="text-[11px] font-mono text-slate-500">
-                            {cust.customerPhone} · {cust.usageCount}x pickup
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    No. WhatsApp / HP Pelanggan *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={FIELD_LIMITS.phoneMax}
-                    value={customerPhone}
-                    onChange={(e) => setCustomerPhone(e.target.value)}
-                    placeholder="0812xxxxxxxx"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
-                  />
-                </div>
+      {/* 5 Interactive KPI Cards */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {UNDELIVERY_ALL_STATUSES.map((st) => {
+          const meta = UNDELIVERY_STATUS_STYLE[st];
+          const count = stats.counts[st] || 0;
+          const isSelected = activeTab === 'monitoring' && statusFilter === st;
+          return (
+            <button
+              key={st}
+              type="button"
+              onClick={() => handleQuickFilterKpi(st)}
+              className={`group relative flex min-h-[118px] flex-col justify-between overflow-hidden rounded-2xl border p-4 text-left transition-all duration-200 ${
+                isSelected
+                  ? 'border-[#0F3D4C] bg-[#0F3D4C] text-white shadow-md -translate-y-0.5'
+                  : 'border-slate-200 bg-white text-slate-800 shadow-xs hover:-translate-y-0.5 hover:border-[#0F3D4C]/40 hover:shadow-md'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span
+                  className={`text-[10px] font-extrabold uppercase tracking-wider ${
+                    isSelected ? 'text-teal-100' : 'text-slate-500'
+                  }`}
+                >
+                  {meta.shortLabel}
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                    isSelected
+                      ? 'bg-white/15 text-white'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {stats.pct(count)}
+                </span>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Nomor Resi / AWB JNE (Opsional)
-                </label>
+              <div className="mt-3 flex items-end justify-between gap-2">
+                <span className="text-2xl font-extrabold leading-none tabular-nums sm:text-3xl">
+                  {count}
+                </span>
+                <svg
+                  viewBox="0 0 76 22"
+                  className="h-5 w-16 shrink-0 opacity-85"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d={meta.sparkPath}
+                    stroke={isSelected ? '#5EEAD4' : meta.sparkColor}
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: MONITORING */}
+      {activeTab === 'monitoring' && (
+        <div className="space-y-4">
+          {/* Filter Card */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
-                  maxLength={FIELD_LIMITS.awbMax}
-                  value={awbNumber}
-                  onChange={(e) => setAwbNumber(e.target.value)}
-                  placeholder="Contoh: 012345678912345"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setShowAllRows(false);
+                  }}
+                  placeholder="Cari AWB, Shipper, Consignee, Dest, Status Sistem, atau catatan follow up..."
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50/60 py-2.5 pl-10 pr-9 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#0F3D4C] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/15"
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                    aria-label="Hapus pencarian"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Kategori Keluhan *
-                  </label>
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value as ComplaintCategory)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
-                  >
-                    {(Object.keys(COMPLAINT_CATEGORY_LABELS) as ComplaintCategory[]).map((cat) => (
-                      <option key={cat} value={cat}>
-                        {COMPLAINT_CATEGORY_LABELS[cat]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={statusFilter}
+                  onChange={(e) => {
+                    setStatusFilter(e.target.value);
+                    setShowAllRows(false);
+                  }}
+                  className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
+                >
+                  <option value="ACTIVE">Antrean Aktif (Open + In Progress)</option>
+                  <option value="ALL">Semua Status</option>
+                  <option value="OPEN">OPEN (Baru)</option>
+                  <option value="IN PROGRESS">IN PROGRESS</option>
+                  <option value="ALL_CLOSED">Semua Closed</option>
+                  <option value="SUKSES TERKIRIM">SUKSES TERKIRIM</option>
+                  <option value="RETURN">RETURN</option>
+                  <option value="CLOSED - KENDALA">CLOSED - KENDALA</option>
+                </select>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Prioritas *
-                  </label>
-                  <select
-                    value={priority}
-                    onChange={(e) => setPriority(e.target.value as ComplaintPriority)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
+                {onRefresh && (
+                  <button
+                    type="button"
+                    onClick={onRefresh}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
                   >
-                    {(Object.keys(COMPLAINT_PRIORITY_META) as ComplaintPriority[]).map((p) => (
-                      <option key={p} value={p}>
-                        {COMPLAINT_PRIORITY_META[p].label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Sumber Aduan *
-                  </label>
-                  <select
-                    value={sourceChannel}
-                    onChange={(e) => setSourceChannel(e.target.value as ComplaintChannel)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
-                  >
-                    {(Object.keys(COMPLAINT_CHANNEL_LABELS) as ComplaintChannel[]).map((ch) => (
-                      <option key={ch} value={ch}>
-                        {COMPLAINT_CHANNEL_LABELS[ch]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>Refresh</span>
+                  </button>
+                )}
               </div>
+            </div>
 
+            {/* Secondary Filters */}
+            <div className="mt-3 grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-3 sm:grid-cols-3 lg:grid-cols-5">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Keluhan *
+                <label className="mb-1 block text-[10px] font-bold uppercase text-slate-500">
+                  Tgl Entry AWB
                 </label>
-                <textarea
-                  rows={4}
-                  required
-                  maxLength={FIELD_LIMITS.complaintDescMax}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Tuliskan keluhan pelanggan secara jelas beserta tindak lanjut yang diharapkan..."
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
+                <input
+                  type="date"
+                  value={dateFilter}
+                  onChange={(e) => {
+                    setDateFilter(e.target.value);
+                    setShowAllRows(false);
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  PIC Penanganan
+                <label className="mb-1 block text-[10px] font-bold uppercase text-slate-500">
+                  Filter Aging
                 </label>
                 <select
-                  value={picUid}
-                  onChange={(e) => setPicUid(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
+                  value={agingFilter}
+                  onChange={(e) => {
+                    setAgingFilter(
+                      e.target.value as 'ALL' | '0_1' | '2_3' | '4_PLUS' | '7_PLUS'
+                    );
+                    setShowAllRows(false);
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
                 >
-                  <option value="">Belum Ditentukan</option>
-                  {officeStaffOptions.map((opt) => (
-                    <option key={opt.uid} value={opt.uid}>
-                      {opt.label}
-                    </option>
-                  ))}
+                  <option value="ALL">Semua Aging</option>
+                  <option value="0_1">H+00 s/d H+01</option>
+                  <option value="2_3">H+02 s/d H+03</option>
+                  <option value="4_PLUS">≥ H+04 (Prioritas)</option>
+                  <option value="7_PLUS">≥ H+07 (Kritis)</option>
                 </select>
               </div>
 
-              {createError && (
-                <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-[#C83232]">
-                  {createError}
-                </p>
-              )}
-
-              <div className="pt-2 border-t border-slate-200 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={creating}
-                  onClick={() => setCreateOpen(false)}
-                  className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+              <div>
+                <label className="mb-1 block text-[10px] font-bold uppercase text-slate-500">
+                  Progres Follow Up
+                </label>
+                <select
+                  value={fuFilter}
+                  onChange={(e) => {
+                    setFuFilter(e.target.value as 'ALL' | 'BELUM' | 'SUDAH');
+                    setShowAllRows(false);
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
                 >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={creating}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#C83232] px-4 py-2 text-xs font-bold text-white hover:bg-[#A82424] disabled:opacity-60"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  {creating ? 'Menyimpan...' : 'Simpan Tiket Komplain'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Detail & Follow Up Ticketing Modal */}
-      {activeDetail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-5">
-          <div className="w-full max-w-4xl max-h-[94vh] flex flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
-            {/* Modal Header */}
-            <div className="px-5 py-4 border-b border-slate-200 bg-[#0F3D4C] text-white flex flex-wrap items-start justify-between gap-3 shrink-0">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2 font-mono text-xs font-bold text-slate-200 tabular-nums">
-                  <span>{activeDetail.ticketCode}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-sans font-semibold text-white">
-                    {COMPLAINT_CATEGORY_LABELS[activeDetail.category]}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-sans font-normal text-slate-200">
-                    {COMPLAINT_CHANNEL_LABELS[activeDetail.sourceChannel]}
-                  </span>
-                </div>
-                <h2 className="mt-1 text-base font-extrabold text-white leading-snug">
-                  {activeDetail.summary}
-                </h2>
+                  <option value="ALL">Semua Progres</option>
+                  <option value="BELUM">Belum Follow Up</option>
+                  <option value="SUDAH">Sudah Follow Up</option>
+                </select>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div>
+                <label className="mb-1 block text-[10px] font-bold uppercase text-slate-500">
+                  Urutkan Data
+                </label>
+                <select
+                  value={sortFilter}
+                  onChange={(e) =>
+                    setSortFilter(
+                      e.target.value as 'AGING_DESC' | 'DEFAULT' | 'AGING_ASC' | 'DATE_DESC'
+                    )
+                  }
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
+                >
+                  <option value="AGING_DESC">Aging Tertinggi</option>
+                  <option value="DEFAULT">Urutan Default</option>
+                  <option value="AGING_ASC">Aging Terendah</option>
+                  <option value="DATE_DESC">Tgl Entry Terbaru</option>
+                </select>
+              </div>
+
+              <div className="flex items-end col-span-2 sm:col-span-1">
                 <button
                   type="button"
-                  onClick={() => handleCopyWhatsapp(activeDetail)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-white text-[#0F3D4C] px-3 py-1.5 text-xs font-bold hover:bg-slate-100 whitespace-nowrap shrink-0"
+                  onClick={handleResetFilters}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
                 >
-                  <ClipboardCopy className="w-3.5 h-3.5" />
-                  Salin Format WA
-                </button>
-                {canDelete && (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteOpen((v) => !v)}
-                    title="Hapus tiket komplain"
-                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-white/10 hover:bg-[#C83232] text-white transition-colors"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setDetailTargetId(null)}
-                  className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white"
-                >
-                  <X className="w-4 h-4" />
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset Filter</span>
                 </button>
               </div>
             </div>
 
-            {/* Modal Body */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-5">
-              {confirmDeleteOpen && canDelete && (
-                <div className="rounded-xl border border-red-200 bg-red-50 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <div className="text-xs text-red-900">
-                    <strong>Hapus permanen tiket {activeDetail.ticketCode}?</strong>
-                    <div className="text-[11px] text-red-700 mt-0.5">
-                      Tindakan ini hanya tersedia untuk Control Tower Lead dan tidak dapat dibatalkan.
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={deletingTicket}
-                      onClick={() => setConfirmDeleteOpen(false)}
-                      className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      Batal
-                    </button>
-                    <button
-                      type="button"
-                      disabled={deletingTicket}
-                      onClick={handleConfirmDelete}
-                      className="rounded-lg bg-[#C83232] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#A82424] disabled:opacity-60"
-                    >
-                      {deletingTicket ? 'Menghapus...' : 'Ya, Hapus Tiket'}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Customer & Ticket Metadata */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs">
-                <div className="space-y-1">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Pelanggan &amp; Referensi
-                  </div>
-                  <div className="font-bold text-slate-900">{activeDetail.customerName}</div>
-                  <div className="font-mono text-slate-700 tabular-nums">
-                    {activeDetail.customerPhone}
-                  </div>
-                  <div className="pt-1 text-[11px] font-mono text-slate-600 tabular-nums space-y-0.5">
-                    <div>
-                      No. Resi:{' '}
-                      <strong className="text-slate-900">
-                        {activeDetail.awbNumber || 'Belum diisi'}
-                      </strong>
-                    </div>
-                    {activeDetail.relatedPickupCode && (
-                      <div>
-                        Tiket Pickup:{' '}
-                        <strong className="text-slate-900">{activeDetail.relatedPickupCode}</strong>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Status &amp; Target Follow Up
-                  </div>
-                  <div className={`text-sm font-extrabold ${COMPLAINT_STATUS_META[activeDetail.status].textClass}`}>
-                    {COMPLAINT_STATUS_META[activeDetail.status].label}
-                  </div>
-                  <div className="text-[11px]">
-                    Prioritas:{' '}
-                    <strong className={COMPLAINT_PRIORITY_META[activeDetail.priority].textClass}>
-                      {COMPLAINT_PRIORITY_META[activeDetail.priority].label}
-                    </strong>
-                  </div>
-                  <div
-                    className={`text-[11px] pt-1 tabular-nums ${
-                      getDueStatusInfo(activeDetail.nextFollowUpDate, activeDetail.status, todayKey)
-                        .textClass
-                    }`}
-                  >
-                    Jadwal Follow Up:{' '}
-                    {
-                      getDueStatusInfo(activeDetail.nextFollowUpDate, activeDetail.status, todayKey)
-                        .label
-                    }
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    PIC &amp; Pencatatan
-                  </div>
-                  <div className="flex items-center gap-1.5 font-bold text-slate-900">
-                    <UserCheck className="w-3.5 h-3.5 text-[#0F3D4C]" />
-                    <span>{activeDetail.picName || 'Belum ditentukan'}</span>
-                  </div>
-                  <div className="text-[11px] text-slate-600">
-                    Dibuat oleh: {activeDetail.createdByName}
-                  </div>
-                  <div className="text-[11px] text-slate-500 tabular-nums">
-                    Dibuat: {formatDateTime(activeDetail.createdAt)}
-                  </div>
-                  <div className="text-[11px] text-slate-500 tabular-nums">
-                    Total follow up: {activeDetail.followUpCount} kali
-                  </div>
-                </div>
-              </div>
-
-              {/* Initial Chronology & Resolution */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-1.5">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Keluhan
-                  </div>
-                  <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
-                    {activeDetail.description}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-1.5">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    {isTerminalActive ? 'Ringkasan Solusi / Penyelesaian' : 'Update Follow Up Terakhir'}
-                  </div>
-                  {isTerminalActive && activeDetail.resolutionNote ? (
-                    <>
-                      <p className="text-xs font-medium text-emerald-900 leading-relaxed whitespace-pre-wrap">
-                        {activeDetail.resolutionNote}
-                      </p>
-                      <div className="text-[11px] text-slate-400 tabular-nums">
-                        Diselesaikan: {formatDateTime(activeDetail.resolvedAt)}
-                      </div>
-                    </>
-                  ) : activeDetail.lastFollowUpNote ? (
-                    <>
-                      <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
-                        {activeDetail.lastFollowUpNote}
-                      </p>
-                      <div className="text-[11px] text-slate-400 tabular-nums">
-                        Terakhir update: {formatDateTime(activeDetail.lastFollowUpAt)}
-                      </div>
-                    </>
-                  ) : (
-                    <p className="text-xs text-slate-400 italic">
-                      Belum ada catatan follow up lanjutan. Gunakan form di bawah untuk mencatat progres.
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {/* Reopen Panel for Terminal Tickets */}
-              {isTerminalActive && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-bold text-amber-950">
-                        Tiket berstatus {COMPLAINT_STATUS_META[activeDetail.status].label}
-                      </div>
-                      <p className="text-[11px] text-amber-800 mt-0.5">
-                        {isClosedActive
-                          ? 'Tiket yang sudah ditutup hanya dapat dibuka ulang oleh Branch Head, Hub & Traffic Admin, atau Control Tower Lead.'
-                          : 'CS masih dapat memfinalkan status menjadi Ditutup, atau atasan/admin dapat membuka ulang jika keluhan muncul kembali.'}
-                      </p>
-                    </div>
-                  </div>
-
-                  {canReopen && (
-                    <form onSubmit={handleReopenTicket} className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="text"
-                        required
-                        maxLength={FIELD_LIMITS.complaintFollowUpMax}
-                        value={reopenReason}
-                        onChange={(e) => setReopenReason(e.target.value)}
-                        placeholder="Tuliskan alasan membuka ulang tiket (misal: pelanggan konfirmasi paket belum tiba)..."
-                        className="flex-1 rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
-                      />
-                      <button
-                        type="submit"
-                        disabled={reopeningTicket}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F3D4C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A2C37] disabled:opacity-60 whitespace-nowrap shrink-0"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        {reopeningTicket ? 'Membuka Ulang...' : 'Buka Ulang Tiket'}
-                      </button>
-                    </form>
-                  )}
-                </div>
-              )}
-
-              {/* Add Follow Up Form (hidden when closed) */}
-              {!isClosedActive && (
-                <form
-                  onSubmit={handleSaveFollowUp}
-                  className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-4"
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span>
+                Menampilkan <strong className="text-[#0A2C37]">{filteredItems.length}</strong> dari
+                total <strong className="text-[#0A2C37]">{items.length}</strong> resi
+              </span>
+              {filteredItems.length > INITIAL_TABLE_LIMIT && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllRows((v) => !v)}
+                  className="font-bold text-[#0F3D4C] underline hover:text-[#0A2C37]"
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                    <div>
-                      <h3 className="text-xs font-extrabold text-[#0F3D4C] uppercase tracking-wider">
-                        Tambah Follow Up &amp; Update Progres
-                      </h3>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Setiap tindak lanjut tercatat permanen pada kronologi tiket di bawah.
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Quick-fill templates */}
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold text-slate-500">
-                      Isi Cepat Catatan Follow Up:
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {FOLLOWUP_QUICK_TEMPLATES.map((tpl, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => setFuNote(tpl)}
-                          className="text-left rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-[#0F3D4C] hover:text-[#0F3D4C] transition-colors"
-                        >
-                          {tpl.length > 52 ? `${tpl.slice(0, 52)}...` : tpl}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Status Baru *
-                      </label>
-                      <select
-                        value={fuStatus}
-                        onChange={(e) => setFuStatus(e.target.value as ComplaintStatus)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
-                      >
-                        {(Object.keys(COMPLAINT_STATUS_META) as ComplaintStatus[])
-                          .filter((st) => {
-                            if (activeDetail.status === 'resolved' && !canReopen) {
-                              return st === 'resolved' || st === 'closed';
-                            }
-                            return true;
-                          })
-                          .map((st) => (
-                            <option key={st} value={st}>
-                              {COMPLAINT_STATUS_META[st].label}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Prioritas
-                      </label>
-                      <select
-                        value={fuPriority}
-                        onChange={(e) => setFuPriority(e.target.value as ComplaintPriority)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
-                      >
-                        {(Object.keys(COMPLAINT_PRIORITY_META) as ComplaintPriority[]).map((p) => (
-                          <option key={p} value={p}>
-                            {COMPLAINT_PRIORITY_META[p].label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Kanal Follow Up *
-                      </label>
-                      <select
-                        value={fuChannel}
-                        onChange={(e) => setFuChannel(e.target.value as ComplaintFollowUpChannel)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
-                      >
-                        {(Object.keys(FOLLOWUP_CHANNEL_LABELS) as ComplaintFollowUpChannel[]).map(
-                          (ch) => (
-                            <option key={ch} value={ch}>
-                              {FOLLOWUP_CHANNEL_LABELS[ch]}
-                            </option>
-                          )
-                        )}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Target Follow Up Berikutnya
-                      </label>
-                      <input
-                        type="date"
-                        disabled={fuStatus === 'resolved' || fuStatus === 'closed'}
-                        value={fuStatus === 'resolved' || fuStatus === 'closed' ? '' : fuNextDate}
-                        onChange={(e) => setFuNextDate(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:border-[#0F3D4C] focus:outline-none tabular-nums"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        PIC Penanganan
-                      </label>
-                      <select
-                        value={fuPicUid}
-                        onChange={(e) => setFuPicUid(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
-                      >
-                        <option value="">Belum Ditentukan</option>
-                        {officeStaffOptions.map((opt) => (
-                          <option key={opt.uid} value={opt.uid}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        No. Resi / AWB
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={FIELD_LIMITS.awbMax}
-                        value={fuAwbNumber}
-                        onChange={(e) => setFuAwbNumber(e.target.value)}
-                        placeholder="Lengkapi resi bila ada"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-mono text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Ref. Tiket Pickup
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={32}
-                        value={fuPickupCode}
-                        onChange={(e) => setFuPickupCode(e.target.value)}
-                        placeholder="SLG-..."
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-mono text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Catatan Follow Up / Hasil Koordinasi *
-                    </label>
-                    <textarea
-                      rows={2}
-                      required
-                      maxLength={FIELD_LIMITS.complaintFollowUpMax}
-                      value={fuNote}
-                      onChange={(e) => setFuNote(e.target.value)}
-                      placeholder="Tuliskan hasil kontak pelanggan, jawaban kurir/hub, atau langkah lanjutan..."
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#0F3D4C] focus:outline-none"
-                    />
-                  </div>
-
-                  {(fuStatus === 'resolved' || fuStatus === 'closed') && (
-                    <div>
-                      <label className="block text-[11px] font-semibold text-emerald-800 mb-1">
-                        Ringkasan Solusi / Penyelesaian Akhir *
-                      </label>
-                      <textarea
-                        rows={2}
-                        required
-                        maxLength={FIELD_LIMITS.complaintResolutionMax}
-                        value={fuResolutionNote}
-                        onChange={(e) => setFuResolutionNote(e.target.value)}
-                        placeholder="Jelaskan kesepakatan solusi akhir (misal: paket sudah diterima penerima, klaim disetujui, dll)..."
-                        className="w-full rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
-                      />
-                    </div>
-                  )}
-
-                  {followUpError && (
-                    <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-[#C83232]">
-                      {followUpError}
-                    </p>
-                  )}
-
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={savingFollowUp}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F3D4C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A2C37] disabled:opacity-60"
-                    >
-                      <MessageSquarePlus className="w-3.5 h-3.5" />
-                      {savingFollowUp ? 'Menyimpan Follow Up...' : 'Simpan Follow Up'}
-                    </button>
-                  </div>
-                </form>
+                  {showAllRows
+                    ? `Batasi ke ${INITIAL_TABLE_LIMIT} baris pertama`
+                    : `Tampilkan semua ${filteredItems.length} baris`}
+                </button>
               )}
+            </div>
+          </div>
 
-              {followUpError && isClosedActive && (
-                <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-[#C83232]">
-                  {followUpError}
-                </p>
-              )}
-
-              {/* Chronology / Follow Up Timeline */}
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 text-xs font-extrabold text-[#0F3D4C] uppercase tracking-wider">
-                  <History className="w-4 h-4" />
-                  <span>Kronologi &amp; Riwayat Follow Up ({followups.length})</span>
-                </div>
-
-                {loadingFollowups ? (
-                  <p className="text-xs text-slate-500">Memuat riwayat follow up...</p>
-                ) : followups.length === 0 ? (
-                  <p className="text-xs text-slate-400">Belum ada riwayat follow up tercatat.</p>
-                ) : (
-                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
-                    {followups.map((log) => (
-                      <div key={log.id} className="p-3.5 space-y-1 text-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-bold text-[#0F3D4C]">
-                              {FOLLOWUP_ACTION_LABELS[log.action]}
-                            </span>
-                            {log.channel && (
-                              <>
-                                <span className="text-slate-300" aria-hidden="true">
-                                  ·
-                                </span>
-                                <span className="text-slate-600">
-                                  {FOLLOWUP_CHANNEL_LABELS[log.channel]}
-                                </span>
-                              </>
-                            )}
-                            {log.fromStatus && log.toStatus && log.fromStatus !== log.toStatus && (
-                              <>
-                                <span className="text-slate-300" aria-hidden="true">
-                                  ·
-                                </span>
-                                <span className="text-[11px] font-semibold text-slate-700">
-                                  {COMPLAINT_STATUS_META[log.fromStatus].label} →{' '}
-                                  <span className={COMPLAINT_STATUS_META[log.toStatus].textClass}>
-                                    {COMPLAINT_STATUS_META[log.toStatus].label}
-                                  </span>
-                                </span>
-                              </>
-                            )}
+          {/* Table Card */}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[920px] border-collapse text-left">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-5 py-3.5">AWB &amp; Tgl Entry</th>
+                    <th className="px-4 py-3.5">Shipper / Consignee</th>
+                    <th className="px-4 py-3.5">Dest / Svc</th>
+                    <th className="px-4 py-3.5">Aging</th>
+                    <th className="px-4 py-3.5">Status</th>
+                    <th className="px-4 py-3.5">Follow Up Terakhir</th>
+                    <th className="px-5 py-3.5 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {items.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-6 py-14 text-center">
+                        <div className="mx-auto max-w-md space-y-2.5">
+                          <p className="text-sm font-bold text-[#0A2C37]">
+                            Belum ada data resi Undelivery di database.
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            Anda dapat langsung menambahkan resi manual, paste dari Excel, atau
+                            upload file CSV{' '}
+                            <span className="font-mono text-slate-700">Monitoring_Undelivery</span>{' '}
+                            melalui tab Input &amp; Import.
+                          </p>
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('import')}
+                              className="inline-flex items-center gap-1.5 rounded-full bg-[#0F3D4C] px-5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#0A2C37]"
+                            >
+                              <FilePlus2 className="h-3.5 w-3.5" />
+                              <span>Buka Input &amp; Import</span>
+                            </button>
                           </div>
-                          <span className="text-[11px] text-slate-400 tabular-nums">
-                            {formatDateTime(log.timestamp)}
-                          </span>
                         </div>
-                        <p className="text-slate-700 leading-relaxed whitespace-pre-wrap">
-                          {log.note}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                          <span>
-                            Oleh <strong className="text-slate-700">{log.actorName}</strong> (
-                            {ROLE_LABELS[log.actorRole]})
-                          </span>
-                          {log.nextFollowUpDate && (
-                            <>
-                              <span className="text-slate-300" aria-hidden="true">
-                                ·
+                      </td>
+                    </tr>
+                  ) : visibleItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-6 py-12 text-center text-xs text-slate-400">
+                        Tidak ada data resi yang sesuai dengan filter saat ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleItems.map((r) => {
+                      const st = UNDELIVERY_STATUS_STYLE[r.statusMonitoring];
+                      const aging = calculateUndeliveryAging(r.tglEntry, todayMidday);
+                      const isActive = !isUndeliveryClosed(r.statusMonitoring);
+                      const isOverdue = isActive && aging.days >= 4;
+
+                      return (
+                        <tr
+                          key={r.id}
+                          className="transition hover:bg-slate-50/90"
+                        >
+                          <td className="px-5 py-3.5 align-middle">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono text-xs font-extrabold tracking-tight text-[#0A2C37]">
+                                {r.awb}
                               </span>
-                              <span className="tabular-nums text-amber-700 font-medium">
-                                Target berikutnya: {log.nextFollowUpDate}
+                              <button
+                                type="button"
+                                onClick={() => handleCopyAwb(r.awb)}
+                                className="rounded p-0.5 text-slate-400 transition hover:bg-slate-100 hover:text-[#0F3D4C]"
+                                title="Copy Resi"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            <div className="mt-1 inline-flex items-center gap-1 text-[11px] text-slate-400">
+                              <Clock className="h-3 w-3" />
+                              <span>
+                                Entry: {r.tglEntry ? formatUndeliveryDateDisplay(r.tglEntry) : '-'}
                               </span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                            </div>
+                          </td>
+
+                          <td className="px-4 py-3.5 align-middle">
+                            <div
+                              className="max-w-[210px] truncate text-xs font-extrabold uppercase text-slate-800"
+                              title={r.shipper}
+                            >
+                              {r.shipper || '-'}
+                            </div>
+                            <div
+                              className="mt-0.5 max-w-[210px] truncate text-[11px] text-slate-500"
+                              title={r.consignee}
+                            >
+                              Ke: {r.consignee || '-'}
+                            </div>
+                          </td>
+
+                          <td className="px-4 py-3.5 align-middle">
+                            <span className="text-xs font-extrabold text-slate-900">
+                              {r.dest || '-'}
+                            </span>
+                            {r.service && (
+                              <span className="mt-0.5 block text-[11px] font-medium text-slate-400">
+                                {r.service}
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="px-4 py-3.5 align-middle">
+                            <span
+                              className={`inline-block rounded-full px-2.5 py-1 font-mono text-[11px] tabular-nums ${
+                                isOverdue
+                                  ? 'bg-rose-100 font-extrabold text-rose-700'
+                                  : 'bg-slate-100 font-bold text-slate-700'
+                              }`}
+                            >
+                              {aging.label}
+                            </span>
+                          </td>
+
+                          <td className="px-4 py-3.5 align-middle">
+                            <span
+                              className={`inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide ${st.badgeClass}`}
+                            >
+                              {r.statusMonitoring}
+                            </span>
+                            <div className="mt-1 text-[11px] font-bold uppercase text-[#0F3D4C]">
+                              {r.lastUpdateSistem || '-'}
+                            </div>
+                          </td>
+
+                          <td className="max-w-[250px] px-4 py-3.5 align-middle">
+                            <div className="line-clamp-2 text-xs leading-relaxed text-slate-600">
+                              {r.lastFollowUp ? (
+                                r.lastFollowUp
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                                  <Clock className="h-3 w-3" />
+                                  Belum ada catatan follow up
+                                </span>
+                              )}
+                            </div>
+                            {r.tglFollowUpText && (
+                              <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                                {r.tglFollowUpText}
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="whitespace-nowrap px-5 py-3.5 text-right align-middle">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {isActive && (
+                                <button
+                                  type="button"
+                                  onClick={() => setCloseTargetId(r.id)}
+                                  className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 transition hover:border-emerald-600 hover:bg-emerald-600 hover:text-white"
+                                  title="Close Tiket"
+                                >
+                                  Close Tiket
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setSelectedItemId(r.id)}
+                                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-800 transition hover:border-[#0F3D4C] hover:bg-[#0F3D4C] hover:text-white"
+                              >
+                                <span>Detail / Update</span>
+                                <ChevronRight className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
       )}
+
+      {/* TAB 2: INPUT & IMPORT */}
+      {activeTab === 'import' && (
+        <UndeliveryImportTab
+          currentUser={currentUser}
+          itemsById={itemsById}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* TAB 3: SYNC APEX */}
+      {activeTab === 'apex' && (
+        <UndeliveryApexTab currentUser={currentUser} items={items} onNotify={onNotify} />
+      )}
+
+      {/* TAB 4: LAPORAN */}
+      {activeTab === 'report' && (
+        <UndeliveryReportTab currentUser={currentUser} items={items} onNotify={onNotify} />
+      )}
+
+      {/* Portaled Modals */}
+      <UndeliveryCloseModal
+        item={closeTarget}
+        submitting={closingQuick}
+        onClose={() => setCloseTargetId(null)}
+        onConfirm={handleQuickCloseConfirm}
+      />
+
+      <UndeliveryDetailDrawer
+        item={selectedItem}
+        currentUser={currentUser}
+        logs={drawerLogs}
+        loadingLogs={loadingLogs}
+        onClose={() => setSelectedItemId(null)}
+        onNotify={onNotify}
+        onSaveFollowUp={handleDrawerSaveFollowUp}
+        onSaveEntryDetails={handleDrawerSaveDetails}
+        onDeleteItem={handleDeleteItem}
+      />
     </div>
   );
 };

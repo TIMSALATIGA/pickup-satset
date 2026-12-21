@@ -477,6 +477,67 @@ service cloud.firestore {
         && (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
     }
 
+    function isValidUndeliveryStatus(s) {
+      return s in ['OPEN', 'IN PROGRESS', 'SUKSES TERKIRIM', 'RETURN', 'CLOSED - KENDALA'];
+    }
+
+    function isValidUndeliveryLogSource(src) {
+      return src in ['manual', 'import', 'apex_sync', 'quick_close', 'edit'];
+    }
+
+    function isValidUndeliveryItem(data) {
+      return data.keys().hasAll([
+          'awb', 'tglEntry', 'tglInputWeb', 'shipper', 'consignee', 'dest', 'service',
+          'statusMonitoring', 'lastUpdateSistem', 'remarkSistem', 'lastFollowUp',
+          'tglFollowUpText', 'createdById', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'awb', 'tglEntry', 'tglInputWeb', 'shipper', 'consignee', 'dest', 'service',
+          'statusMonitoring', 'lastUpdateSistem', 'remarkSistem', 'lastFollowUp',
+          'tglFollowUpText', 'tglFollowUp', 'createdById', 'createdByName',
+          'updatedById', 'updatedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.awb is string && data.awb.size() >= 3 && data.awb.size() <= 64
+        && data.tglEntry is string && (data.tglEntry == '' || (data.tglEntry.size() == 10 && data.tglEntry.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+        && data.tglInputWeb is string && data.tglInputWeb.size() == 10 && data.tglInputWeb.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.shipper is string && data.shipper.size() <= 160
+        && data.consignee is string && data.consignee.size() <= 160
+        && data.dest is string && data.dest.size() <= 24
+        && data['service'] is string && data['service'].size() <= 40
+        && data.statusMonitoring is string && isValidUndeliveryStatus(data.statusMonitoring)
+        && data.lastUpdateSistem is string && data.lastUpdateSistem.size() <= 120
+        && data.remarkSistem is string && data.remarkSistem.size() <= 600
+        && data.lastFollowUp is string && data.lastFollowUp.size() <= 600
+        && data.tglFollowUpText is string && data.tglFollowUpText.size() <= 32
+        && (!data.keys().hasAny(['tglFollowUp']) || data.tglFollowUp is timestamp)
+        && data.createdById is string && isValidId(data.createdById)
+        && data.createdByName is string && data.createdByName.size() >= 2 && data.createdByName.size() <= 80
+        && (!data.keys().hasAny(['updatedById']) || isValidId(data.updatedById))
+        && (!data.keys().hasAny(['updatedByName']) || (data.updatedByName is string && data.updatedByName.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUndeliveryLog(data) {
+      return data.keys().hasAll([
+          'awb', 'statusMonitoring', 'lastUpdateSistem', 'catatan',
+          'source', 'actorId', 'actorName', 'actorRole', 'timestamp'
+        ])
+        && data.keys().hasOnly([
+          'awb', 'statusMonitoring', 'lastUpdateSistem', 'catatan',
+          'source', 'actorId', 'actorName', 'actorRole', 'timestamp'
+        ])
+        && data.awb is string && data.awb.size() >= 3 && data.awb.size() <= 64
+        && data.statusMonitoring is string && isValidUndeliveryStatus(data.statusMonitoring)
+        && data.lastUpdateSistem is string && data.lastUpdateSistem.size() <= 120
+        && data.catatan is string && data.catatan.size() >= 1 && data.catatan.size() <= 700
+        && data.source is string && isValidUndeliveryLogSource(data.source)
+        && data.actorId is string && isValidId(data.actorId)
+        && data.actorName is string && data.actorName.size() >= 2 && data.actorName.size() <= 80
+        && data.actorRole is string && isValidRole(data.actorRole)
+        && data.timestamp is timestamp;
+    }
+
     // --- Collection Rules ---
     match /staff_accounts/{accountId} {
       allow get: if isVerified() && isValidId(accountId) && (isDispatcherOrManager() || (existing().email is string && existing().email.lower() == request.auth.token.email.lower()));
@@ -951,6 +1012,54 @@ service cloud.firestore {
         && (!incoming().keys().hasAny(['updatedBy']) || incoming().updatedBy == request.auth.uid)
         && (!incoming().keys().hasAny(['updatedAt']) || incoming().updatedAt == request.time);
       allow delete: if false;
+    }
+
+    match /undelivery_items/{awbId} {
+      allow get: if isVerified() && isValidId(awbId) && isDispatcher();
+      allow list: if isVerified() && isDispatcher();
+      allow create: if isVerified() && isValidId(awbId) && isDispatcher()
+        && isValidUndeliveryItem(incoming())
+        && incoming().createdById == request.auth.uid
+        && (!incoming().keys().hasAny(['updatedById']) || incoming().updatedById == request.auth.uid)
+        && (!incoming().keys().hasAny(['tglFollowUp']) || incoming().tglFollowUp == request.time)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(awbId) && isDispatcher()
+        && isValidUndeliveryItem(incoming())
+        && incoming().awb == existing().awb
+        && incoming().tglInputWeb == existing().tglInputWeb
+        && incoming().createdById == existing().createdById
+        && incoming().createdByName == existing().createdByName
+        && incoming().createdAt == existing().createdAt
+        && (!incoming().keys().hasAny(['updatedById']) || incoming().updatedById == request.auth.uid)
+        && (!incoming().keys().hasAny(['tglFollowUp'])
+          || incoming().tglFollowUp == request.time
+          || (existing().keys().hasAny(['tglFollowUp']) && incoming().tglFollowUp == existing().tglFollowUp))
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'tglEntry', 'shipper', 'consignee', 'dest', 'service',
+          'statusMonitoring', 'lastUpdateSistem', 'remarkSistem',
+          'lastFollowUp', 'tglFollowUpText', 'tglFollowUp',
+          'updatedById', 'updatedByName', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(awbId) && isSuperadmin();
+
+      match /logs/{logId} {
+        allow get: if isVerified() && isValidId(awbId) && isValidId(logId)
+          && isDispatcher()
+          && exists(/databases/$(database)/documents/undelivery_items/$(awbId));
+        allow list: if isVerified() && isValidId(awbId)
+          && isDispatcher()
+          && exists(/databases/$(database)/documents/undelivery_items/$(awbId));
+        allow create: if isVerified() && isValidId(awbId) && isValidId(logId)
+          && isDispatcher()
+          && isValidUndeliveryLog(incoming())
+          && existsAfter(/databases/$(database)/documents/undelivery_items/$(awbId))
+          && incoming().actorId == request.auth.uid
+          && incoming().actorRole == currentUserRole()
+          && incoming().timestamp == request.time;
+        allow update, delete: if false;
+      }
     }
   }
 }

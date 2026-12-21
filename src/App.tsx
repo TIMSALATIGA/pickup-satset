@@ -52,19 +52,18 @@ import { ReturWorkspace } from './components/ReturWorkspace';
 import { SuperadminWorkspace } from './components/SuperadminWorkspace';
 import { OperationType, auth, db, googleProvider, handleFirestoreError } from './firebase';
 import {
-  mapComplaintTicket,
   mapCourierLocation,
   mapNotification,
   mapPickup,
   mapReturMasterOption,
   mapSavedCustomer,
   mapStaffAccount,
+  mapUndeliveryItem,
   mapUserProfile,
   reopenFailedPickup,
   resolveOrCreateUserProfile,
 } from './services/firestoreService';
 import {
-  ComplaintTicket,
   CourierLocation,
   NotificationItem,
   PickupRequest,
@@ -72,6 +71,7 @@ import {
   ReturMasterOption,
   SavedCustomer,
   StaffAccount,
+  UndeliveryItem,
   UserProfile,
   UserRole,
   canAccessReturFeature,
@@ -149,7 +149,7 @@ export default function App() {
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
   const [pickups, setPickups] = useState<PickupRequest[]>([]);
   const [savedCustomers, setSavedCustomers] = useState<SavedCustomer[]>([]);
-  const [complaints, setComplaints] = useState<ComplaintTicket[]>([]);
+  const [undeliveryItems, setUndeliveryItems] = useState<UndeliveryItem[]>([]);
   const [returSellers, setReturSellers] = useState<ReturMasterOption[]>([]);
   const [returReasons, setReturReasons] = useState<ReturMasterOption[]>([]);
   const [courierLocations, setCourierLocations] = useState<CourierLocation[]>([]);
@@ -431,24 +431,24 @@ export default function App() {
       setSavedCustomers([]);
     }
 
-    // 6. Complaint Tickets (office roles only; kurir/driver isolated for PII)
+    // 6. Undelivery & Exception Control (office roles only; kurir/driver isolated)
     if (!isFieldAgent) {
-      const qComplaints = query(
-        collection(db, 'complaints'),
+      const qUndelivery = query(
+        collection(db, 'undelivery_items'),
         orderBy('updatedAt', 'desc'),
-        limit(200)
+        limit(1500)
       );
       unsubs.push(
         onSnapshot(
-          qComplaints,
+          qUndelivery,
           (snap) => {
-            setComplaints(snap.docs.map((d) => mapComplaintTicket(d.id, d.data())));
+            setUndeliveryItems(snap.docs.map((d) => mapUndeliveryItem(d.id, d.data())));
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'complaints')
+          (err) => handleFirestoreError(err, OperationType.LIST, 'undelivery_items')
         )
       );
     } else {
-      setComplaints([]);
+      setUndeliveryItems([]);
     }
 
     return () => {
@@ -1279,9 +1279,7 @@ export default function App() {
             {activeView === 'complaints' && canManagePickups && (
               <ComplaintsWorkspace
                 currentUser={profile}
-                complaints={complaints}
-                staffAccounts={staffAccounts}
-                savedCustomers={savedCustomers}
+                items={undeliveryItems}
                 onNotify={showToast}
               />
             )}

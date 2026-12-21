@@ -1,0 +1,569 @@
+const SHEET_MASTER = "Master_Monitoring";
+const SHEET_LOG = "Log_History";
+const TZ = "Asia/Jakarta";
+
+const HEADERS_MASTER = [
+  "AWB", "TGL_ENTRY_AWB", "SHIPPER_NAME", "CONSIGNEE_NAME",
+  "DEST", "SERVICE", "AGING", "STATUS_MONITORING",
+  "LAST_UPDATE_SISTEM", "REMARK_SISTEM", "LAST_FOLLOW_UP", "TGL_FOLLOW_UP"
+];
+
+const HEADERS_LOG = [
+  "TIMESTAMP", "AWB", "STATUS_MONITORING", "LAST_UPDATE_SISTEM", "CATATAN_FOLLOW_UP"
+];
+
+const CLOSED_STATUSES = ["SUKSES TERKIRIM", "RETURN", "CLOSED - KENDALA"];
+
+function isClosedStatus_(status) {
+  return CLOSED_STATUSES.includes(String(status || "").trim().toUpperCase());
+}
+
+function detectInitialOrSyncStatus(rawSystemStatus, currentMonStatus) {
+  const s = String(rawSystemStatus || "").trim().toUpperCase();
+  const curr = String(currentMonStatus || "").trim().toUpperCase();
+
+  // Jika sudah CLOSED di monitoring, pertahankan kecuali ada konfirmasi final baru yang lebih jelas
+  if (
+    s === "SUCCESS" ||
+    s.includes("DELIVERED") ||
+    s.includes("TERKIRIM") ||
+    s.includes("PROOF OF DELIVERY") ||
+    /\bPOD\b/.test(s)
+  ) {
+    return "SUKSES TERKIRIM";
+  }
+
+  if (
+    s.includes("RETURN") ||
+    s.includes("RETUR") ||
+    /\bRTO\b/.test(s)
+  ) {
+    return "RETURN";
+  }
+
+  if (
+    s.includes("DAMAGE") ||
+    s.includes("BREACH") ||
+    s.includes("MISSING") ||
+    s.includes("LOST") ||
+    s.includes("HILANG") ||
+    s.includes("RUSAK") ||
+    s.includes("TIDAK RESPON") ||
+    s.includes("NO RESPONSE")
+  ) {
+    return "CLOSED - KENDALA";
+  }
+
+  if (isClosedStatus_(curr)) return curr;
+  if (curr === "IN PROGRESS") return "IN PROGRESS";
+  return "OPEN";
+}
+
+function doGet() {
+  ensureSheetsReady();
+  return HtmlService.createHtmlOutputFromFile("index")
+    .setTitle("Dashboard Monitoring Undelivery JNE")
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+function ensureSheetsReady() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let master = ss.getSheetByName(SHEET_MASTER);
+  if (!master) master = ss.insertSheet(SHEET_MASTER);
+  if (master.getLastRow() === 0) {
+    master.appendRow(HEADERS_MASTER);
+    master.getRange(1, 1, 1, HEADERS_MASTER.length)
+      .setFontWeight("bold").setBackground("#1e3a8a").setFontColor("#ffffff");
+    master.setFrozenRows(1);
+  }
+
+  let log = ss.getSheetByName(SHEET_LOG);
+  if (!log) log = ss.insertSheet(SHEET_LOG);
+  if (log.getLastRow() === 0) {
+    log.appendRow(HEADERS_LOG);
+    log.getRange(1, 1, 1, HEADERS_LOG.length)
+      .setFontWeight("bold").setBackground("#0f766e").setFontColor("#ffffff");
+    log.setFrozenRows(1);
+  }
+}
+
+function formatDateOnly(dateObj) {
+  if (!dateObj) return "";
+  if (Object.prototype.toString.call(dateObj) === "[object Date]") {
+    if (isNaN(dateObj.getTime())) return "";
+    return Utilities.formatDate(dateObj, TZ, "dd/MM/yyyy");
+  }
+  const parsed = parseFlexibleDate(dateObj);
+  return parsed ? Utilities.formatDate(parsed, TZ, "dd/MM/yyyy") : String(dateObj).trim().split(" ")[0];
+}
+
+function formatDateTime(dateObj) {
+  if (!dateObj) return "";
+  if (Object.prototype.toString.call(dateObj) === "[object Date]") {
+    if (isNaN(dateObj.getTime())) return "";
+    return Utilities.formatDate(dateObj, TZ, "dd/MM/yyyy HH:mm");
+  }
+  return String(dateObj).trim();
+}
+
+/**
+ * Mengembalikan objek Date pada tengah hari (12:00:00) zona waktu TZ
+ * agar pembagian hari (86.400.000 ms) tidak tergeser oleh timezone/DST.
+ */
+function parseFlexibleDate(val) {
+  if (!val) return null;
+
+  if (Object.prototype.toString.call(val) === "[object Date]") {
+    if (isNaN(val.getTime())) return null;
+    const yStr = Utilities.formatDate(val, TZ, "yyyy");
+    const mStr = Utilities.formatDate(val, TZ, "MM");
+    const dStr = Utilities.formatDate(val, TZ, "dd");
+    return new Date(Number(yStr), Number(mStr) - 1, Number(dStr), 12, 0, 0, 0);
+  }
+
+  const clean = String(val).trim().split(" ")[0];
+  if (!clean) return null;
+
+  // Format yyyy-MM-dd atau yyyy/MM/dd
+  let m = clean.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (m) {
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0, 0);
+  }
+
+  // Format dd/MM/yyyy atau dd-MM-yyyy
+  m = clean.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (m) {
+    return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), 12, 0, 0, 0);
+  }
+
+  // Format dd/MM atau dd-MM (pakai tahun berjalan)
+  m = clean.match(/^(\d{1,2})[\/\-](\d{1,2})$/);
+  if (m) {
+    const nowYear = Number(Utilities.formatDate(new Date(), TZ, "yyyy"));
+    return new Date(nowYear, Number(m[2]) - 1, Number(m[1]), 12, 0, 0, 0);
+  }
+
+  const parsed = new Date(clean);
+  if (isNaN(parsed.getTime())) return null;
+  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 12, 0, 0, 0);
+}
+
+function getTodayMidday_() {
+  const now = new Date();
+  const y = Number(Utilities.formatDate(now, TZ, "yyyy"));
+  const m = Number(Utilities.formatDate(now, TZ, "MM"));
+  const d = Number(Utilities.formatDate(now, TZ, "dd"));
+  return new Date(y, m - 1, d, 12, 0, 0, 0);
+}
+
+function getFirstLogDateMap_(logSheet) {
+  const firstInputMap = {};
+  const lastLogRow = logSheet.getLastRow();
+  if (lastLogRow >= 2) {
+    const logVals = logSheet.getRange(2, 1, lastLogRow - 1, 2).getValues();
+    for (let i = 0; i < logVals.length; i++) {
+      const logAwb = String(logVals[i][1] || "").trim().toUpperCase();
+      if (logAwb && !firstInputMap[logAwb]) {
+        firstInputMap[logAwb] = formatDateOnly(logVals[i][0]);
+      }
+    }
+  }
+  return firstInputMap;
+}
+
+/**
+ * Selalu menghitung aging berdasarkan TGL_ENTRY_AWB agar ketika
+ * tanggal entry diperbaiki, aging langsung ikut berubah.
+ */
+function calculateAging(tglEntry, monStatus, existingAging) {
+  if (!tglEntry) {
+    return (existingAging && /^H\+\d+$/i.test(String(existingAging).trim()))
+      ? String(existingAging).trim().toUpperCase()
+      : "H+00";
+  }
+
+  const entry = parseFlexibleDate(tglEntry);
+  if (!entry) return "H+00";
+
+  const today = getTodayMidday_();
+  const diffDays = Math.max(0, Math.round((today.getTime() - entry.getTime()) / 86400000));
+  return "H+" + String(diffDays).padStart(2, "0");
+}
+
+function getDashboardData() {
+  ensureSheetsReady();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const master = ss.getSheetByName(SHEET_MASTER);
+  const logSheet = ss.getSheetByName(SHEET_LOG);
+  const lastRow = master.getLastRow();
+  if (lastRow < 2) return [];
+
+  const firstInputMap = getFirstLogDateMap_(logSheet);
+  const range = master.getRange(2, 1, lastRow - 1, HEADERS_MASTER.length);
+  const values = range.getValues();
+  const result = [];
+  let agingChanged = false;
+
+  for (let i = 0; i < values.length; i++) {
+    const row = values[i];
+    const awb = String(row[0] || "").trim();
+    if (!awb) continue;
+
+    const tglEntryStr = formatDateOnly(row[1]);
+    const tglInputWebStr = firstInputMap[awb.toUpperCase()] || tglEntryStr;
+    const lastUpdateSistem = String(row[8] || "").trim();
+    const lastFollowUp = String(row[10] || "").trim();
+    let statusMon = String(row[7] || "").trim().toUpperCase();
+
+    if (statusMon === "UNDELIVERY" || statusMon === "ON PROCESS" || !statusMon) {
+      statusMon = lastFollowUp ? "IN PROGRESS" : "OPEN";
+    }
+
+    const dynamicAging = calculateAging(row[1], statusMon, row[6]);
+    if (String(row[6] || "").trim() !== dynamicAging) {
+      values[i][6] = dynamicAging;
+      agingChanged = true;
+    }
+
+    result.push({
+      rowIndex: i + 2,
+      awb: awb,
+      tglEntry: tglEntryStr,
+      tglInputWeb: tglInputWebStr,
+      shipper: String(row[2] || ""),
+      consignee: String(row[3] || ""),
+      dest: String(row[4] || ""),
+      service: String(row[5] || ""),
+      aging: dynamicAging,
+      statusMonitoring: statusMon,
+      lastUpdateSistem: lastUpdateSistem,
+      remarkSistem: String(row[9] || ""),
+      lastFollowUp: lastFollowUp,
+      tglFollowUp: formatDateTime(row[11])
+    });
+  }
+
+  if (agingChanged) {
+    master.getRange(2, 7, lastRow - 1, 1).setNumberFormat("@");
+    range.setValues(values);
+  }
+
+  return result;
+}
+
+function getAwbDetail(awbQuery) {
+  ensureSheetsReady();
+  const targetAwb = String(awbQuery || "").trim().toUpperCase();
+  if (!targetAwb) return { item: null, history: [] };
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const master = ss.getSheetByName(SHEET_MASTER);
+  const logSheet = ss.getSheetByName(SHEET_LOG);
+  const firstInputMap = getFirstLogDateMap_(logSheet);
+
+  let item = null;
+  const lastRow = master.getLastRow();
+  if (lastRow >= 2) {
+    const values = master.getRange(2, 1, lastRow - 1, HEADERS_MASTER.length).getValues();
+    for (let i = 0; i < values.length; i++) {
+      const row = values[i];
+      const awb = String(row[0] || "").trim();
+      if (awb.toUpperCase() === targetAwb) {
+        const tglEntryStr = formatDateOnly(row[1]);
+        const lastFollowUp = String(row[10] || "").trim();
+        let statusMon = String(row[7] || "").trim().toUpperCase();
+        if (statusMon === "UNDELIVERY" || statusMon === "ON PROCESS" || !statusMon) {
+          statusMon = lastFollowUp ? "IN PROGRESS" : "OPEN";
+        }
+        item = {
+          rowIndex: i + 2,
+          awb: awb,
+          tglEntry: tglEntryStr,
+          tglInputWeb: firstInputMap[targetAwb] || tglEntryStr,
+          shipper: String(row[2] || ""),
+          consignee: String(row[3] || ""),
+          dest: String(row[4] || ""),
+          service: String(row[5] || ""),
+          aging: calculateAging(row[1], statusMon, row[6]),
+          statusMonitoring: statusMon,
+          lastUpdateSistem: String(row[8] || "").trim(),
+          remarkSistem: String(row[9] || ""),
+          lastFollowUp: lastFollowUp,
+          tglFollowUp: formatDateTime(row[11])
+        };
+        break;
+      }
+    }
+  }
+
+  const history = [];
+  const lastLogRow = logSheet.getLastRow();
+  if (lastLogRow >= 2) {
+    const logValues = logSheet.getRange(2, 1, lastLogRow - 1, HEADERS_LOG.length).getValues();
+    for (let i = logValues.length - 1; i >= 0; i--) {
+      if (String(logValues[i][1] || "").trim().toUpperCase() === targetAwb) {
+        history.push({
+          timestamp: formatDateTime(logValues[i][0]),
+          awb: String(logValues[i][1] || ""),
+          statusMonitoring: String(logValues[i][2] || ""),
+          lastUpdateSistem: String(logValues[i][3] || ""),
+          catatan: String(logValues[i][4] || "")
+        });
+      }
+    }
+  }
+
+  return { item: item, history: history };
+}
+
+function saveFollowUp(payload) {
+  if (!payload || !payload.awb) {
+    throw new Error("Nomor AWB wajib diisi.");
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+
+  try {
+    ensureSheetsReady();
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const master = ss.getSheetByName(SHEET_MASTER);
+    const logSheet = ss.getSheetByName(SHEET_LOG);
+
+    const targetAwb = String(payload.awb).trim().toUpperCase();
+    const updateSistem = String(payload.lastUpdateSistem || "").trim();
+    const catatan = String(payload.catatan || "").trim();
+    let selectedStatus = String(payload.statusMonitoring || "OPEN").trim().toUpperCase();
+
+    if (selectedStatus === "OPEN" && catatan !== "") {
+      selectedStatus = "IN PROGRESS";
+    }
+
+    const nowStr = formatDateTime(new Date());
+    const lastRow = master.getLastRow();
+    let foundRow = -1;
+
+    if (lastRow >= 2) {
+      const awbCol = master.getRange(2, 1, lastRow - 1, 1).getValues();
+      for (let i = 0; i < awbCol.length; i++) {
+        if (String(awbCol[i][0] || "").trim().toUpperCase() === targetAwb) {
+          foundRow = i + 2;
+          break;
+        }
+      }
+    }
+
+    if (foundRow === -1) {
+      throw new Error("Nomor resi " + targetAwb + " tidak ditemukan di Master_Monitoring.");
+    }
+
+    const rowRange = master.getRange(foundRow, 1, 1, HEADERS_MASTER.length);
+    const currentValues = rowRange.getValues()[0];
+    const updatedAging = calculateAging(currentValues[1], selectedStatus, currentValues[6]);
+
+    currentValues[6] = updatedAging;
+    currentValues[7] = selectedStatus;
+    if (updateSistem) currentValues[8] = updateSistem;
+    if (catatan) currentValues[10] = catatan;
+    currentValues[11] = nowStr;
+
+    master.getRange(foundRow, 2, 1, 1).setNumberFormat("@");
+    master.getRange(foundRow, 7, 1, 1).setNumberFormat("@");
+    master.getRange(foundRow, 12, 1, 1).setNumberFormat("@");
+    rowRange.setValues([currentValues]);
+
+    const nextLogRow = logSheet.getLastRow() + 1;
+    logSheet.getRange(nextLogRow, 1, 1, 1).setNumberFormat("@");
+    logSheet.getRange(nextLogRow, 2, 1, 1).setNumberFormat("@");
+    logSheet.getRange(nextLogRow, 1, 1, HEADERS_LOG.length).setValues([[
+      nowStr, targetAwb, selectedStatus, updateSistem || currentValues[8],
+      catatan || "(Update status menjadi " + selectedStatus + ")"
+    ]]);
+
+    return { success: true, message: "Update berhasil disimpan!" };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function bulkImportResi(rawText, defaultTglEntry) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+
+  try {
+    ensureSheetsReady();
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const master = ss.getSheetByName(SHEET_MASTER);
+    const logSheet = ss.getSheetByName(SHEET_LOG);
+
+    const lines = String(rawText || "").split(/\r?\n/).map(l => l.trim()).filter(l => l !== "");
+    if (lines.length === 0) return { added: 0, skipped: 0 };
+
+    const existingAwbs = new Set();
+    const lastRow = master.getLastRow();
+    if (lastRow >= 2) {
+      const awbVals = master.getRange(2, 1, lastRow - 1, 1).getValues();
+      awbVals.forEach(r => {
+        if (r[0]) existingAwbs.add(String(r[0]).trim().toUpperCase());
+      });
+    }
+
+    const fallbackDate = (defaultTglEntry && parseFlexibleDate(defaultTglEntry)) || getTodayMidday_();
+    const nowStr = formatDateTime(new Date());
+    const newMasterRows = [];
+    const newLogRows = [];
+    let skipped = 0;
+
+    lines.forEach(line => {
+      const cols = line.split("\t");
+      const awb = String(cols[0] || "").trim().toUpperCase();
+      if (!awb || awb === "AWB" || awb === "NO RESI" || awb === "CONNOTE") return;
+      if (existingAwbs.has(awb)) {
+        skipped++;
+        return;
+      }
+
+      let tglEntry = fallbackDate;
+      let offset = 1;
+      const col1 = String(cols[1] || "").trim();
+      if (/^\d{1,4}[\/\-]\d{1,2}([\/\-]\d{2,4})?$/.test(col1)) {
+        const parsedCol1 = parseFlexibleDate(col1);
+        if (parsedCol1) {
+          tglEntry = parsedCol1;
+          offset = 2;
+        }
+      }
+
+      const shipper = String(cols[offset] || "").trim();
+      const consignee = String(cols[offset + 1] || "").trim();
+      const dest = String(cols[offset + 2] || "").trim().toUpperCase();
+      const service = String(cols[offset + 3] || "").trim().toUpperCase();
+      const lastUpdate = String(cols[offset + 4] || "UNDEL").trim().toUpperCase();
+      const remarkSistem = String(cols[offset + 5] || "").trim();
+
+      const initialStatus = detectInitialOrSyncStatus(lastUpdate, "OPEN");
+      const tglEntryStr = formatDateOnly(tglEntry);
+      const agingStr = calculateAging(tglEntry, initialStatus, "");
+
+      newMasterRows.push([
+        awb, tglEntryStr, shipper, consignee, dest, service,
+        agingStr, initialStatus, lastUpdate, remarkSistem, "", ""
+      ]);
+
+      newLogRows.push([
+        nowStr, awb, initialStatus, lastUpdate,
+        "Input awal (" + initialStatus + " | Sistem: " + lastUpdate + ")" + (remarkSistem ? " - " + remarkSistem : "")
+      ]);
+
+      existingAwbs.add(awb);
+    });
+
+    if (newMasterRows.length > 0) {
+      const startMasterRow = master.getLastRow() + 1;
+      master.getRange(startMasterRow, 1, newMasterRows.length, 1).setNumberFormat("@");
+      master.getRange(startMasterRow, 2, newMasterRows.length, 1).setNumberFormat("@");
+      master.getRange(startMasterRow, 7, newMasterRows.length, 1).setNumberFormat("@");
+      master.getRange(startMasterRow, 1, newMasterRows.length, HEADERS_MASTER.length).setValues(newMasterRows);
+
+      const startLogRow = logSheet.getLastRow() + 1;
+      logSheet.getRange(startLogRow, 1, newLogRows.length, 1).setNumberFormat("@");
+      logSheet.getRange(startLogRow, 2, newLogRows.length, 1).setNumberFormat("@");
+      logSheet.getRange(startLogRow, 1, newLogRows.length, HEADERS_LOG.length).setValues(newLogRows);
+    }
+
+    return { added: newMasterRows.length, skipped: skipped };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function syncApexStatus(rawText) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+
+  try {
+    ensureSheetsReady();
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const master = ss.getSheetByName(SHEET_MASTER);
+    const logSheet = ss.getSheetByName(SHEET_LOG);
+
+    const lines = String(rawText || "").split(/\r?\n/).map(l => l.trim()).filter(l => l !== "");
+    if (lines.length === 0) return { delivered: 0, returned: 0, kendala: 0, updated: 0, notFound: 0 };
+
+    const apexMap = {};
+    lines.forEach(line => {
+      const cols = line.split("\t");
+      const awb = String(cols[0] || "").trim().toUpperCase();
+      const statusApex = String(cols[1] || "").trim().toUpperCase();
+      const remarkApex = String(cols[2] || "").trim();
+      if (awb && awb !== "AWB" && statusApex) {
+        apexMap[awb] = { status: statusApex, remark: remarkApex };
+      }
+    });
+
+    const lastRow = master.getLastRow();
+    if (lastRow < 2) return { delivered: 0, returned: 0, kendala: 0, updated: 0, notFound: Object.keys(apexMap).length };
+
+    const range = master.getRange(2, 1, lastRow - 1, HEADERS_MASTER.length);
+    const values = range.getValues();
+
+    let deliveredCount = 0, returnedCount = 0, kendalaCount = 0, updatedCount = 0;
+    const matchedAwbs = new Set();
+    const nowStr = formatDateTime(new Date());
+    const newLogs = [];
+
+    for (let i = 0; i < values.length; i++) {
+      const awb = String(values[i][0] || "").trim().toUpperCase();
+      if (!apexMap[awb]) continue;
+
+      matchedAwbs.add(awb);
+      updatedCount++;
+
+      const rawApex = apexMap[awb].status;
+      const remarkApex = apexMap[awb].remark;
+      const oldStatus = String(values[i][7] || "OPEN").trim().toUpperCase();
+      const newStatus = detectInitialOrSyncStatus(rawApex, oldStatus);
+
+      if (newStatus === "SUKSES TERKIRIM" && oldStatus !== "SUKSES TERKIRIM") deliveredCount++;
+      else if (newStatus === "RETURN" && oldStatus !== "RETURN") returnedCount++;
+      else if (newStatus === "CLOSED - KENDALA" && oldStatus !== "CLOSED - KENDALA") kendalaCount++;
+
+      values[i][6] = calculateAging(values[i][1], newStatus, values[i][6]);
+      values[i][7] = newStatus;
+      values[i][8] = rawApex;
+      if (remarkApex) values[i][9] = remarkApex;
+
+      if (newStatus !== oldStatus) {
+        values[i][11] = nowStr;
+        newLogs.push([
+          nowStr, awb, newStatus, rawApex,
+          "Auto-Sync APEX: Status menjadi " + newStatus + " (" + rawApex + ")" + (remarkApex ? " - " + remarkApex : "")
+        ]);
+      }
+    }
+
+    if (matchedAwbs.size > 0) {
+      master.getRange(2, 7, lastRow - 1, 1).setNumberFormat("@");
+      range.setValues(values);
+    }
+
+    if (newLogs.length > 0) {
+      const startLogRow = logSheet.getLastRow() + 1;
+      logSheet.getRange(startLogRow, 1, newLogs.length, 1).setNumberFormat("@");
+      logSheet.getRange(startLogRow, 2, newLogs.length, 1).setNumberFormat("@");
+      logSheet.getRange(startLogRow, 1, newLogs.length, HEADERS_LOG.length).setValues(newLogs);
+    }
+
+    const notFoundCount = Object.keys(apexMap).filter(k => !matchedAwbs.has(k)).length;
+    return {
+      delivered: deliveredCount,
+      returned: returnedCount,
+      kendala: kendalaCount,
+      updated: updatedCount,
+      notFound: notFoundCount
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+// === AKHIR KODE ===

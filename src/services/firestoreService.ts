@@ -44,6 +44,11 @@ import {
   SalatigaDistrict,
   SavedCustomer,
   StaffAccount,
+  UNDELIVERY_LIMITS,
+  UndeliveryItem,
+  UndeliveryLog,
+  UndeliveryLogSource,
+  UndeliveryStatus,
   UserProfile,
   UserRole,
   canAccessReturFeature,
@@ -53,8 +58,15 @@ import {
   canMergeCustomerDuplicates,
   canReopenClosedComplaints,
   canReopenFailedPickups,
+  detectUndeliveryStatus,
+  formatJakartaDateTime,
+  getJakartaTodayIso,
   normalizeResi,
+  normalizeUndeliveryStatus,
+  sanitizeAwbDocId,
+  toIsoDateKey,
 } from '../types';
+import type { ParsedApexRow, ParsedUndeliveryImportRow } from '../utils/undeliveryParser';
 
 function toDate(val: unknown): Date | null {
   if (!val) return null;
@@ -2638,3 +2650,633 @@ export async function saveReturMasterOption(
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Undelivery & Exception Control Firestore Service
+// ---------------------------------------------------------------------------
+
+const UNDELIVERY_BATCH_MAX_ITEMS = 180; // 180 * 2 writes = 360 writes (safe under 500 limit)
+
+function safeUndeliveryActorName(actor: UserProfile): string {
+  const n = String(actor.displayName || actor.email || 'Petugas').trim();
+  return (n.length >= 2 ? n : 'Petugas').slice(0, UNDELIVERY_LIMITS.actorNameMax);
+}
+
+function clampUndelivery(raw: string, max: number): string {
+  return String(raw || '').trim().slice(0, max);
+}
+
+function makeUndeliveryLogId(prefix = 'ulog'): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function assertUndeliveryAccess(role: UserRole): void {
+  if (!['superadmin', 'atasan', 'admin', 'cs'].includes(role)) {
+    throw new Error('Akun lapangan tidak memiliki akses ke modul Complain & Undelivery Control.');
+  }
+}
+
+export function mapUndeliveryItem(id: string, data: Record<string, unknown>): UndeliveryItem {
+  const awb = String(data.awb || id).trim().toUpperCase();
+  const lastFollowUp = String(data.lastFollowUp || '').trim();
+  const tglFollowUp = toDate(data.tglFollowUp);
+  const tglFollowUpTextRaw = String(data.tglFollowUpText || '').trim();
+  return {
+    id,
+    awb,
+    tglEntry: String(data.tglEntry || '').trim(),
+    tglInputWeb: String(data.tglInputWeb || data.tglEntry || '').trim(),
+    shipper: String(data.shipper || '').trim(),
+    consignee: String(data.consignee || '').trim(),
+    dest: String(data.dest || '').trim().toUpperCase(),
+    service: String(data.service || '').trim().toUpperCase(),
+    statusMonitoring: normalizeUndeliveryStatus(
+      String(data.statusMonitoring || 'OPEN'),
+      Boolean(lastFollowUp)
+    ),
+    lastUpdateSistem: String(data.lastUpdateSistem || '').trim().toUpperCase(),
+    remarkSistem: String(data.remarkSistem || '').trim(),
+    lastFollowUp,
+    tglFollowUpText:
+      tglFollowUpTextRaw || (tglFollowUp ? formatJakartaDateTime(tglFollowUp) : ''),
+    tglFollowUp,
+    createdById: String(data.createdById || ''),
+    createdByName: String(data.createdByName || ''),
+    updatedById: data.updatedById ? String(data.updatedById) : undefined,
+    updatedByName: data.updatedByName ? String(data.updatedByName) : undefined,
+    createdAt: toDate(data.createdAt),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export function mapUndeliveryLog(id: string, data: Record<string, unknown>): UndeliveryLog {
+  const rawRole = String(data.actorRole || 'cs') as UserRole;
+  const rawSource = String(data.source || 'manual') as UndeliveryLogSource;
+  return {
+    id,
+    awb: String(data.awb || '').trim().toUpperCase(),
+    statusMonitoring: normalizeUndeliveryStatus(String(data.statusMonitoring || 'OPEN')),
+    lastUpdateSistem: String(data.lastUpdateSistem || '').trim().toUpperCase(),
+    catatan: String(data.catatan || '').trim(),
+    source: ['manual', 'import', 'apex_sync', 'quick_close', 'edit'].includes(rawSource)
+      ? rawSource
+      : 'manual',
+    actorId: String(data.actorId || ''),
+    actorName: String(data.actorName || ''),
+    actorRole: rawRole,
+    timestamp: toDate(data.timestamp),
+  };
+}
+
+export async function fetchUndeliveryLogs(awbId: string): Promise<UndeliveryLog[]> {
+  const safeId = sanitizeAwbDocId(awbId);
+  if (!safeId) return [];
+  try {
+    const qLogs = query(
+      collection(db, 'undelivery_items', safeId, 'logs'),
+      orderBy('timestamp', 'desc'),
+      limit(100)
+    );
+    const snap = await getDocs(qLogs);
+    return snap.docs.map((d) => mapUndeliveryLog(d.id, d.data()));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `undelivery_items/${safeId}/logs`);
+  }
+}
+
+export async function createSingleUndeliveryItem(
+  actor: UserProfile,
+  input: {
+    awb: string;
+    tglEntry: string; // ISO yyyy-MM-dd or ''
+    shipper: string;
+    consignee: string;
+    dest: string;
+    service: string;
+    lastUpdateSistem: string;
+    remarkSistem: string;
+  }
+): Promise<{ status: 'added' | 'duplicate'; docId: string; awb: string }> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  assertUndeliveryAccess(effectiveRole);
+
+  const awb = clampUndelivery(input.awb, UNDELIVERY_LIMITS.awbMax).toUpperCase();
+  const docId = sanitizeAwbDocId(awb);
+  if (docId.length < UNDELIVERY_LIMITS.awbMin) {
+    throw new Error('Nomor Resi (AWB) minimal 3 karakter alfanumerik.');
+  }
+
+  const itemRef = doc(db, 'undelivery_items', docId);
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(itemRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `undelivery_items/${docId}`);
+  }
+  if (existingSnap.exists()) {
+    return { status: 'duplicate', docId, awb };
+  }
+
+  const todayIso = getJakartaTodayIso();
+  const tglEntry = toIsoDateKey(input.tglEntry);
+  const lastUpdateSistem =
+    clampUndelivery(input.lastUpdateSistem || 'UNDEL', UNDELIVERY_LIMITS.lastUpdateSistemMax).toUpperCase() ||
+    'UNDEL';
+  const remarkSistem = clampUndelivery(input.remarkSistem, UNDELIVERY_LIMITS.remarkSistemMax);
+  const initialStatus = detectUndeliveryStatus(lastUpdateSistem, 'OPEN');
+  const actorName = safeUndeliveryActorName(actor);
+
+  const batch = writeBatch(db);
+  batch.set(itemRef, {
+    awb,
+    tglEntry,
+    tglInputWeb: todayIso,
+    shipper: clampUndelivery(input.shipper, UNDELIVERY_LIMITS.shipperMax),
+    consignee: clampUndelivery(input.consignee, UNDELIVERY_LIMITS.consigneeMax),
+    dest: clampUndelivery(input.dest, UNDELIVERY_LIMITS.destMax).toUpperCase(),
+    service: clampUndelivery(input.service, UNDELIVERY_LIMITS.serviceMax).toUpperCase(),
+    statusMonitoring: initialStatus,
+    lastUpdateSistem,
+    remarkSistem,
+    lastFollowUp: '',
+    tglFollowUpText: '',
+    createdById: actor.uid,
+    createdByName: actorName,
+    updatedById: actor.uid,
+    updatedByName: actorName,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  const logId = makeUndeliveryLogId('init');
+  batch.set(doc(db, 'undelivery_items', docId, 'logs', logId), {
+    awb,
+    statusMonitoring: initialStatus,
+    lastUpdateSistem,
+    catatan: clampUndelivery(
+      `Input manual (${initialStatus} | Sistem: ${lastUpdateSistem})${remarkSistem ? ` - ${remarkSistem}` : ''}`,
+      UNDELIVERY_LIMITS.logNoteMax
+    ),
+    source: 'manual' as UndeliveryLogSource,
+    actorId: actor.uid,
+    actorName,
+    actorRole: effectiveRole,
+    timestamp: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return { status: 'added', docId, awb };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `undelivery_items/${docId}`);
+  }
+}
+
+export async function saveUndeliveryFollowUp(
+  actor: UserProfile,
+  payload: {
+    item: UndeliveryItem;
+    statusMonitoring: UndeliveryStatus;
+    lastUpdateSistem: string;
+    catatan: string;
+    source?: UndeliveryLogSource;
+  }
+): Promise<UndeliveryStatus> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  assertUndeliveryAccess(effectiveRole);
+
+  const safeId = sanitizeAwbDocId(payload.item.id || payload.item.awb);
+  if (!safeId) {
+    throw new Error('ID Resi tidak valid.');
+  }
+
+  const catatan = clampUndelivery(payload.catatan, UNDELIVERY_LIMITS.logNoteMax);
+  const updateSistem = clampUndelivery(
+    payload.lastUpdateSistem,
+    UNDELIVERY_LIMITS.lastUpdateSistemMax
+  ).toUpperCase();
+
+  let selectedStatus: UndeliveryStatus = normalizeUndeliveryStatus(payload.statusMonitoring);
+  if (selectedStatus === 'OPEN' && catatan !== '') {
+    selectedStatus = 'IN PROGRESS';
+  }
+
+  const nowDisplay = formatJakartaDateTime(new Date());
+  const actorName = safeUndeliveryActorName(actor);
+  const finalSystemStatus = updateSistem || payload.item.lastUpdateSistem || 'UNDEL';
+  const finalFollowUp = catatan
+    ? clampUndelivery(catatan, UNDELIVERY_LIMITS.lastFollowUpMax)
+    : payload.item.lastFollowUp;
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'undelivery_items', safeId), {
+    statusMonitoring: selectedStatus,
+    lastUpdateSistem: finalSystemStatus,
+    lastFollowUp: finalFollowUp,
+    tglFollowUpText: nowDisplay,
+    tglFollowUp: serverTimestamp(),
+    updatedById: actor.uid,
+    updatedByName: actorName,
+    updatedAt: serverTimestamp(),
+  });
+
+  const logId = makeUndeliveryLogId('fu');
+  batch.set(doc(db, 'undelivery_items', safeId, 'logs', logId), {
+    awb: payload.item.awb,
+    statusMonitoring: selectedStatus,
+    lastUpdateSistem: finalSystemStatus,
+    catatan: clampUndelivery(
+      catatan || `(Update status menjadi ${selectedStatus})`,
+      UNDELIVERY_LIMITS.logNoteMax
+    ),
+    source: (payload.source || 'manual') as UndeliveryLogSource,
+    actorId: actor.uid,
+    actorName,
+    actorRole: effectiveRole,
+    timestamp: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return selectedStatus;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `undelivery_items/${safeId}`);
+  }
+}
+
+export async function updateUndeliveryEntryDetails(
+  actor: UserProfile,
+  item: UndeliveryItem,
+  updates: {
+    tglEntry: string; // ISO yyyy-MM-dd or ''
+    shipper: string;
+    consignee: string;
+    dest: string;
+    service: string;
+    remarkSistem: string;
+  }
+): Promise<void> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  assertUndeliveryAccess(effectiveRole);
+
+  const safeId = sanitizeAwbDocId(item.id || item.awb);
+  const tglEntry = toIsoDateKey(updates.tglEntry);
+  const shipper = clampUndelivery(updates.shipper, UNDELIVERY_LIMITS.shipperMax);
+  const consignee = clampUndelivery(updates.consignee, UNDELIVERY_LIMITS.consigneeMax);
+  const dest = clampUndelivery(updates.dest, UNDELIVERY_LIMITS.destMax).toUpperCase();
+  const service = clampUndelivery(updates.service, UNDELIVERY_LIMITS.serviceMax).toUpperCase();
+  const remarkSistem = clampUndelivery(updates.remarkSistem, UNDELIVERY_LIMITS.remarkSistemMax);
+  const actorName = safeUndeliveryActorName(actor);
+
+  const changedParts: string[] = [];
+  if (tglEntry !== item.tglEntry) changedParts.push(`Tgl Entry: ${tglEntry || 'kosong'}`);
+  if (shipper !== item.shipper) changedParts.push('Shipper');
+  if (consignee !== item.consignee) changedParts.push('Consignee');
+  if (dest !== item.dest) changedParts.push(`Dest: ${dest || '-'}`);
+  if (service !== item.service) changedParts.push(`Service: ${service || '-'}`);
+  if (remarkSistem !== item.remarkSistem) changedParts.push('Remark Sistem');
+
+  if (changedParts.length === 0) return;
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'undelivery_items', safeId), {
+    tglEntry,
+    shipper,
+    consignee,
+    dest,
+    service,
+    remarkSistem,
+    updatedById: actor.uid,
+    updatedByName: actorName,
+    updatedAt: serverTimestamp(),
+  });
+
+  const logId = makeUndeliveryLogId('edit');
+  batch.set(doc(db, 'undelivery_items', safeId, 'logs', logId), {
+    awb: item.awb,
+    statusMonitoring: item.statusMonitoring,
+    lastUpdateSistem: item.lastUpdateSistem || 'UNDEL',
+    catatan: clampUndelivery(
+      `Koreksi data resi (${changedParts.join(', ')})`,
+      UNDELIVERY_LIMITS.logNoteMax
+    ),
+    source: 'edit' as UndeliveryLogSource,
+    actorId: actor.uid,
+    actorName,
+    actorRole: effectiveRole,
+    timestamp: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `undelivery_items/${safeId}`);
+  }
+}
+
+export interface BulkImportSummary {
+  added: number;
+  overwritten: number;
+  skipped: number;
+}
+
+export async function bulkImportUndeliveryItems(
+  actor: UserProfile,
+  parsedRows: ParsedUndeliveryImportRow[],
+  existingItemsById: Map<string, UndeliveryItem>,
+  options: { overwriteExisting?: boolean } = {}
+): Promise<BulkImportSummary> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  assertUndeliveryAccess(effectiveRole);
+
+  const overwrite = Boolean(options.overwriteExisting);
+  const actorName = safeUndeliveryActorName(actor);
+
+  const toCreate: ParsedUndeliveryImportRow[] = [];
+  const toOverwrite: Array<{ row: ParsedUndeliveryImportRow; existing: UndeliveryItem }> = [];
+  let skipped = 0;
+
+  for (const row of parsedRows) {
+    const existing = existingItemsById.get(row.docId);
+    if (existing) {
+      if (overwrite) {
+        toOverwrite.push({ row, existing });
+      } else {
+        skipped++;
+      }
+    } else {
+      toCreate.push(row);
+    }
+  }
+
+  const allOps: Array<{
+    kind: 'create' | 'overwrite';
+    row: ParsedUndeliveryImportRow;
+    existing?: UndeliveryItem;
+  }> = [
+    ...toCreate.map((row) => ({ kind: 'create' as const, row })),
+    ...toOverwrite.map(({ row, existing }) => ({ kind: 'overwrite' as const, row, existing })),
+  ];
+
+  for (let i = 0; i < allOps.length; i += UNDELIVERY_BATCH_MAX_ITEMS) {
+    const slice = allOps.slice(i, i + UNDELIVERY_BATCH_MAX_ITEMS);
+    const batch = writeBatch(db);
+
+    for (const op of slice) {
+      const r = op.row;
+      const itemRef = doc(db, 'undelivery_items', r.docId);
+      const logId = makeUndeliveryLogId('imp');
+
+      if (op.kind === 'create') {
+        const masterPayload: Record<string, unknown> = {
+          awb: r.awb,
+          tglEntry: r.tglEntry,
+          tglInputWeb: r.tglInputWeb || getJakartaTodayIso(),
+          shipper: r.shipper,
+          consignee: r.consignee,
+          dest: r.dest,
+          service: r.service,
+          statusMonitoring: r.statusMonitoring,
+          lastUpdateSistem: r.lastUpdateSistem || 'UNDEL',
+          remarkSistem: r.remarkSistem,
+          lastFollowUp: r.lastFollowUp,
+          tglFollowUpText: r.tglFollowUpText,
+          createdById: actor.uid,
+          createdByName: actorName,
+          updatedById: actor.uid,
+          updatedByName: actorName,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (r.tglFollowUpText) {
+          masterPayload.tglFollowUp = serverTimestamp();
+        }
+        batch.set(itemRef, masterPayload);
+
+        const noteParts = [
+          r.sourceFormat === 'full_export' ? 'Import CSV Monitoring' : 'Input awal import',
+          `(${r.statusMonitoring} | Sistem: ${r.lastUpdateSistem || 'UNDEL'})`,
+        ];
+        if (r.lastFollowUp) noteParts.push(`FU: ${r.lastFollowUp}`);
+        else if (r.remarkSistem) noteParts.push(`- ${r.remarkSistem}`);
+
+        batch.set(doc(db, 'undelivery_items', r.docId, 'logs', logId), {
+          awb: r.awb,
+          statusMonitoring: r.statusMonitoring,
+          lastUpdateSistem: r.lastUpdateSistem || 'UNDEL',
+          catatan: clampUndelivery(noteParts.join(' '), UNDELIVERY_LIMITS.logNoteMax),
+          source: 'import' as UndeliveryLogSource,
+          actorId: actor.uid,
+          actorName,
+          actorRole: effectiveRole,
+          timestamp: serverTimestamp(),
+        });
+      } else {
+        const ex = op.existing!;
+        const updatePayload: Record<string, unknown> = {
+          tglEntry: r.tglEntry || ex.tglEntry,
+          shipper: r.shipper || ex.shipper,
+          consignee: r.consignee || ex.consignee,
+          dest: r.dest || ex.dest,
+          service: r.service || ex.service,
+          statusMonitoring: r.statusMonitoring,
+          lastUpdateSistem: r.lastUpdateSistem || ex.lastUpdateSistem || 'UNDEL',
+          remarkSistem: r.remarkSistem || ex.remarkSistem,
+          lastFollowUp: r.lastFollowUp || ex.lastFollowUp,
+          tglFollowUpText: r.tglFollowUpText || ex.tglFollowUpText,
+          updatedById: actor.uid,
+          updatedByName: actorName,
+          updatedAt: serverTimestamp(),
+        };
+        batch.update(itemRef, updatePayload);
+
+        batch.set(doc(db, 'undelivery_items', r.docId, 'logs', logId), {
+          awb: r.awb,
+          statusMonitoring: r.statusMonitoring,
+          lastUpdateSistem: r.lastUpdateSistem || ex.lastUpdateSistem || 'UNDEL',
+          catatan: clampUndelivery(
+            `Update timpa via import (${r.statusMonitoring} | Sistem: ${r.lastUpdateSistem || 'UNDEL'})`,
+            UNDELIVERY_LIMITS.logNoteMax
+          ),
+          source: 'import' as UndeliveryLogSource,
+          actorId: actor.uid,
+          actorName,
+          actorRole: effectiveRole,
+          timestamp: serverTimestamp(),
+        });
+      }
+    }
+
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'undelivery_items (bulk import)');
+    }
+  }
+
+  return {
+    added: toCreate.length,
+    overwritten: toOverwrite.length,
+    skipped,
+  };
+}
+
+export interface ApexSyncSummary {
+  delivered: number;
+  returned: number;
+  kendala: number;
+  updated: number;
+  notFound: number;
+  notFoundAwbs: string[];
+  changedAwbs: Array<{
+    awb: string;
+    oldStatus: UndeliveryStatus;
+    newStatus: UndeliveryStatus;
+    rawApex: string;
+  }>;
+}
+
+export async function syncUndeliveryApexStatus(
+  actor: UserProfile,
+  parsedRows: ParsedApexRow[],
+  currentItems: UndeliveryItem[]
+): Promise<ApexSyncSummary> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  assertUndeliveryAccess(effectiveRole);
+
+  const itemsByDocId = new Map<string, UndeliveryItem>();
+  for (const it of currentItems) {
+    itemsByDocId.set(it.id, it);
+  }
+
+  const matchedIds = new Set<string>();
+  const ops: Array<{
+    item: UndeliveryItem;
+    rawApex: string;
+    remarkApex: string;
+    oldStatus: UndeliveryStatus;
+    newStatus: UndeliveryStatus;
+    writeLog: boolean;
+  }> = [];
+
+  let delivered = 0;
+  let returned = 0;
+  let kendala = 0;
+  const changedAwbs: ApexSyncSummary['changedAwbs'] = [];
+
+  for (const row of parsedRows) {
+    const item = itemsByDocId.get(row.docId);
+    if (!item) continue;
+
+    matchedIds.add(item.id);
+    const oldStatus = item.statusMonitoring;
+    const newStatus = detectUndeliveryStatus(row.statusApex, oldStatus);
+
+    if (newStatus === 'SUKSES TERKIRIM' && oldStatus !== 'SUKSES TERKIRIM') delivered++;
+    else if (newStatus === 'RETURN' && oldStatus !== 'RETURN') returned++;
+    else if (newStatus === 'CLOSED - KENDALA' && oldStatus !== 'CLOSED - KENDALA') kendala++;
+
+    const statusChanged = newStatus !== oldStatus;
+    const systemChanged = row.statusApex !== item.lastUpdateSistem;
+    const remarkChanged = Boolean(row.remarkApex && row.remarkApex !== item.remarkSistem);
+
+    if (statusChanged || systemChanged || remarkChanged) {
+      ops.push({
+        item,
+        rawApex: row.statusApex,
+        remarkApex: row.remarkApex,
+        oldStatus,
+        newStatus,
+        writeLog: statusChanged || systemChanged,
+      });
+      if (statusChanged) {
+        changedAwbs.push({
+          awb: item.awb,
+          oldStatus,
+          newStatus,
+          rawApex: row.statusApex,
+        });
+      }
+    }
+  }
+
+  const actorName = safeUndeliveryActorName(actor);
+  const nowDisplay = formatJakartaDateTime(new Date());
+
+  for (let i = 0; i < ops.length; i += UNDELIVERY_BATCH_MAX_ITEMS) {
+    const slice = ops.slice(i, i + UNDELIVERY_BATCH_MAX_ITEMS);
+    const batch = writeBatch(db);
+
+    for (const op of slice) {
+      const updatePayload: Record<string, unknown> = {
+        statusMonitoring: op.newStatus,
+        lastUpdateSistem: op.rawApex,
+        remarkSistem: op.remarkApex || op.item.remarkSistem,
+        updatedById: actor.uid,
+        updatedByName: actorName,
+        updatedAt: serverTimestamp(),
+      };
+      if (op.newStatus !== op.oldStatus) {
+        updatePayload.tglFollowUpText = nowDisplay;
+        updatePayload.tglFollowUp = serverTimestamp();
+      }
+      batch.update(doc(db, 'undelivery_items', op.item.id), updatePayload);
+
+      if (op.writeLog) {
+        const logId = makeUndeliveryLogId('apex');
+        const noteText =
+          op.newStatus !== op.oldStatus
+            ? `Auto-Sync APEX: Status menjadi ${op.newStatus} (${op.rawApex})${op.remarkApex ? ` - ${op.remarkApex}` : ''}`
+            : `Auto-Sync APEX: Status sistem diperbarui ke ${op.rawApex}${op.remarkApex ? ` - ${op.remarkApex}` : ''}`;
+
+        batch.set(doc(db, 'undelivery_items', op.item.id, 'logs', logId), {
+          awb: op.item.awb,
+          statusMonitoring: op.newStatus,
+          lastUpdateSistem: op.rawApex,
+          catatan: clampUndelivery(noteText, UNDELIVERY_LIMITS.logNoteMax),
+          source: 'apex_sync' as UndeliveryLogSource,
+          actorId: actor.uid,
+          actorName,
+          actorRole: effectiveRole,
+          timestamp: serverTimestamp(),
+        });
+      }
+    }
+
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'undelivery_items (apex sync)');
+    }
+  }
+
+  const notFoundAwbs = parsedRows
+    .filter((r) => !matchedIds.has(r.docId))
+    .map((r) => r.awb);
+
+  return {
+    delivered,
+    returned,
+    kendala,
+    updated: matchedIds.size,
+    notFound: notFoundAwbs.length,
+    notFoundAwbs,
+    changedAwbs,
+  };
+}
+
+export async function deleteUndeliveryItem(actor: UserProfile, awbId: string): Promise<void> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  if (effectiveRole !== 'superadmin') {
+    throw new Error('Hanya Control Tower Lead (Superadmin) yang dapat menghapus data undelivery.');
+  }
+  const safeId = sanitizeAwbDocId(awbId);
+  if (!safeId) throw new Error('ID Resi tidak valid.');
+
+  try {
+    await deleteDoc(doc(db, 'undelivery_items', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `undelivery_items/${safeId}`);
+  }
+}
+

@@ -569,3 +569,330 @@ export const FOLLOWUP_QUICK_TEMPLATES = [
   'Resi dieskalasikan ke tim tracing / hub tujuan, menunggu update status pengiriman.',
   'Kendala sudah terselesaikan dan pelanggan mengonfirmasi menerima solusi dengan baik.',
 ] as const;
+
+// ---------------------------------------------------------------------------
+// Undelivery & Exception Control (Integrated from Apps Script -> Firestore)
+// ---------------------------------------------------------------------------
+
+export type UndeliveryStatus =
+  | 'OPEN'
+  | 'IN PROGRESS'
+  | 'SUKSES TERKIRIM'
+  | 'RETURN'
+  | 'CLOSED - KENDALA';
+
+export type UndeliveryLogSource = 'manual' | 'import' | 'apex_sync' | 'quick_close' | 'edit';
+
+export const UNDELIVERY_CLOSED_STATUSES: readonly UndeliveryStatus[] = [
+  'SUKSES TERKIRIM',
+  'RETURN',
+  'CLOSED - KENDALA',
+];
+
+export const UNDELIVERY_ALL_STATUSES: readonly UndeliveryStatus[] = [
+  'OPEN',
+  'IN PROGRESS',
+  'SUKSES TERKIRIM',
+  'RETURN',
+  'CLOSED - KENDALA',
+];
+
+export const UNDELIVERY_LIMITS = {
+  awbMin: 3,
+  awbMax: 64,
+  shipperMax: 160,
+  consigneeMax: 160,
+  destMax: 24,
+  serviceMax: 40,
+  lastUpdateSistemMax: 120,
+  remarkSistemMax: 600,
+  lastFollowUpMax: 600,
+  tglFollowUpTextMax: 32,
+  logNoteMax: 700,
+  actorNameMax: 80,
+} as const;
+
+export interface UndeliveryItem {
+  id: string;
+  awb: string;
+  tglEntry: string; // ISO yyyy-MM-dd or '' when unknown (#N/A)
+  tglInputWeb: string; // ISO yyyy-MM-dd (first entry into monitoring)
+  shipper: string;
+  consignee: string;
+  dest: string;
+  service: string;
+  statusMonitoring: UndeliveryStatus;
+  lastUpdateSistem: string;
+  remarkSistem: string;
+  lastFollowUp: string;
+  tglFollowUpText: string; // dd/MM/yyyy HH:mm display string
+  tglFollowUp: Date | null;
+  createdById: string;
+  createdByName: string;
+  updatedById?: string;
+  updatedByName?: string;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
+export interface UndeliveryLog {
+  id: string;
+  awb: string;
+  statusMonitoring: UndeliveryStatus;
+  lastUpdateSistem: string;
+  catatan: string;
+  source: UndeliveryLogSource;
+  actorId: string;
+  actorName: string;
+  actorRole: UserRole;
+  timestamp: Date | null;
+}
+
+const MONTH_SHORT_MAP: Record<string, number> = {
+  jan: 0,
+  feb: 1,
+  mar: 2,
+  apr: 3,
+  may: 4,
+  mei: 4,
+  jun: 5,
+  jul: 6,
+  aug: 7,
+  agu: 7,
+  sep: 8,
+  oct: 9,
+  okt: 9,
+  nov: 10,
+  dec: 11,
+  des: 11,
+};
+
+export function sanitizeAwbDocId(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, UNDELIVERY_LIMITS.awbMax);
+}
+
+export function isUndeliveryClosed(status: string): boolean {
+  return UNDELIVERY_CLOSED_STATUSES.includes(
+    String(status || '').trim().toUpperCase() as UndeliveryStatus
+  );
+}
+
+export function normalizeUndeliveryStatus(
+  raw: string,
+  hasFollowUp = false
+): UndeliveryStatus {
+  const s = String(raw || '').trim().toUpperCase();
+  if (s === 'SUKSES TERKIRIM' || s === 'TERKIRIM' || s === 'DELIVERED') {
+    return 'SUKSES TERKIRIM';
+  }
+  if (s === 'RETURN' || s === 'RETUR') {
+    return 'RETURN';
+  }
+  if (s === 'CLOSED - KENDALA' || s === 'CLOSED KENDALA' || s === 'KENDALA') {
+    return 'CLOSED - KENDALA';
+  }
+  if (s === 'IN PROGRESS' || s === 'ON PROCESS') {
+    return 'IN PROGRESS';
+  }
+  if (s === 'OPEN') {
+    return 'OPEN';
+  }
+  return hasFollowUp ? 'IN PROGRESS' : 'OPEN';
+}
+
+export function detectUndeliveryStatus(
+  rawSystemStatus: string,
+  currentMonStatus: string
+): UndeliveryStatus {
+  const s = String(rawSystemStatus || '').trim().toUpperCase();
+  const curr = String(currentMonStatus || '').trim().toUpperCase();
+
+  if (
+    s === 'SUCCESS' ||
+    s.includes('DELIVERED') ||
+    s.includes('TERKIRIM') ||
+    s.includes('PROOF OF DELIVERY') ||
+    /\bPOD\b/.test(s)
+  ) {
+    return 'SUKSES TERKIRIM';
+  }
+
+  if (s.includes('RETURN') || s.includes('RETUR') || /\bRTO\b/.test(s)) {
+    return 'RETURN';
+  }
+
+  if (
+    s.includes('DAMAGE') ||
+    s.includes('BREACH') ||
+    s.includes('MISSING') ||
+    s.includes('LOST') ||
+    s.includes('HILANG') ||
+    s.includes('RUSAK') ||
+    s.includes('TIDAK RESPON') ||
+    s.includes('NO RESPONSE')
+  ) {
+    return 'CLOSED - KENDALA';
+  }
+
+  if (isUndeliveryClosed(curr)) return curr as UndeliveryStatus;
+  if (curr === 'IN PROGRESS') return 'IN PROGRESS';
+  return 'OPEN';
+}
+
+export function getJakartaParts(date: Date = new Date()): {
+  year: number;
+  month: number; // 1-12
+  day: number;
+  hour: number;
+  minute: number;
+} {
+  const fmt = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  const parts = fmt.formatToParts(date);
+  const pick = (type: string) => Number(parts.find((p) => p.type === type)?.value || 0);
+  const hour = pick('hour');
+  return {
+    year: pick('year'),
+    month: pick('month'),
+    day: pick('day'),
+    hour: hour === 24 ? 0 : hour,
+    minute: pick('minute'),
+  };
+}
+
+export function getJakartaTodayMidday(): Date {
+  const p = getJakartaParts(new Date());
+  return new Date(p.year, p.month - 1, p.day, 12, 0, 0, 0);
+}
+
+export function getJakartaTodayIso(): string {
+  const p = getJakartaParts(new Date());
+  return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
+}
+
+export function formatJakartaDateTime(date: Date = new Date()): string {
+  const p = getJakartaParts(date);
+  return `${String(p.day).padStart(2, '0')}/${String(p.month).padStart(2, '0')}/${p.year} ${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+}
+
+export function parseFlexibleUndeliveryDate(val: string | Date | null | undefined): Date | null {
+  if (!val) return null;
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return null;
+    const p = getJakartaParts(val);
+    return new Date(p.year, p.month - 1, p.day, 12, 0, 0, 0);
+  }
+
+  const raw = String(val).trim();
+  if (!raw || raw.toUpperCase() === '#N/A' || raw === '-' || raw === '0') return null;
+  const clean = raw.split(' ')[0].trim();
+  if (!clean) return null;
+
+  // yyyy-MM-dd or yyyy/MM/dd
+  let m = clean.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+  if (m) {
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0, 0);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  // dd/MM/yyyy or dd-MM-yyyy
+  m = clean.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (m) {
+    const day = Number(m[1]);
+    const month = Number(m[2]);
+    const year = Number(m[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const d = new Date(year, month - 1, day, 12, 0, 0, 0);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  // dd/MM/yy or dd-MM-yy
+  m = clean.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2})$/);
+  if (m) {
+    const day = Number(m[1]);
+    const month = Number(m[2]);
+    const year = 2000 + Number(m[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const d = new Date(year, month - 1, day, 12, 0, 0, 0);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  // dd-Dec-26 or 1-Dec-2026
+  m = clean.match(/^(\d{1,2})[-\s/]([a-zA-Z]{3,})[-\s/](\d{2,4})$/);
+  if (m) {
+    const day = Number(m[1]);
+    const monthIdx = MONTH_SHORT_MAP[m[2].slice(0, 3).toLowerCase()];
+    const rawYear = Number(m[3]);
+    const year = rawYear < 100 ? 2000 + rawYear : rawYear;
+    if (monthIdx === undefined || day < 1 || day > 31) return null;
+    const d = new Date(year, monthIdx, day, 12, 0, 0, 0);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  // dd/MM or dd-MM (current Jakarta year)
+  m = clean.match(/^(\d{1,2})[/-](\d{1,2})$/);
+  if (m) {
+    const day = Number(m[1]);
+    const month = Number(m[2]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const nowYear = getJakartaParts(new Date()).year;
+    const d = new Date(nowYear, month - 1, day, 12, 0, 0, 0);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  return null;
+}
+
+export function isDateLikeToken(val: string): boolean {
+  const s = String(val || '').trim();
+  if (!s) return false;
+  return (
+    /^\d{1,4}[/-]\d{1,2}([/-]\d{2,4})?$/.test(s) ||
+    /^\d{1,2}[-\s/][a-zA-Z]{3,}[-\s/]\d{2,4}$/.test(s)
+  );
+}
+
+export function toIsoDateKey(val: string | Date | null | undefined): string {
+  const d = parseFlexibleUndeliveryDate(val);
+  if (!d) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function formatUndeliveryDateDisplay(val: string | null | undefined): string {
+  if (!val) return '-';
+  const d = parseFlexibleUndeliveryDate(val);
+  if (!d) return String(val).trim() || '-';
+  const day = String(d.getDate()).padStart(2, '0');
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  return `${day}/${m}/${d.getFullYear()}`;
+}
+
+export function calculateUndeliveryAging(
+  tglEntryIso: string | null | undefined,
+  todayMidday?: Date
+): { label: string; days: number } {
+  if (!tglEntryIso) return { label: 'H+00', days: 0 };
+  const entry = parseFlexibleUndeliveryDate(tglEntryIso);
+  if (!entry) return { label: 'H+00', days: 0 };
+  const today = todayMidday || getJakartaTodayMidday();
+  const diffDays = Math.max(0, Math.round((today.getTime() - entry.getTime()) / 86400000));
+  return {
+    label: `H+${String(diffDays).padStart(2, '0')}`,
+    days: diffDays,
+  };
+}
+
