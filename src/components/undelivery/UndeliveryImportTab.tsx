@@ -2,7 +2,6 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  Download,
   FileSpreadsheet,
   History,
   PlusCircle,
@@ -15,13 +14,17 @@ import {
   bulkImportUndeliveryLogs,
   createSingleUndeliveryItem,
 } from '../../services/firestoreService';
-import { UndeliveryItem, UserProfile, getJakartaTodayIso } from '../../types';
+import {
+  UndeliveryDateOrder,
+  UndeliveryItem,
+  UserProfile,
+  getJakartaTodayIso,
+} from '../../types';
 import {
   parseBulkUndeliveryInput,
   parseLogHistoryInput,
 } from '../../utils/undeliveryParser';
-
-const ATTACHED_MONITORING_CSV_URL = '/assets/aistudio/Monitoring_Undelivery_73db8f75';
+import { UndeliveryDateFixCard } from './UndeliveryDateFixCard';
 
 interface UndeliveryImportTabProps {
   currentUser: UserProfile;
@@ -55,10 +58,10 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
 
   // Bulk import form
   const [defaultEntryDate, setDefaultEntryDate] = useState(todayIso);
+  const [bulkDateOrder, setBulkDateOrder] = useState<UndeliveryDateOrder>('DMY');
   const [bulkInput, setBulkInput] = useState('');
   const [overwriteExisting, setOverwriteExisting] = useState(false);
   const [importingBulk, setImportingBulk] = useState(false);
-  const [loadingAttached, setLoadingAttached] = useState(false);
   const [uploadedFileName, setUploadedFileName] = useState('');
   const [bulkSummary, setBulkSummary] = useState<BulkImportSummary | null>(null);
   const [bulkError, setBulkError] = useState('');
@@ -71,9 +74,16 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
   const [logSummary, setLogSummary] = useState<LogHistoryImportSummary | null>(null);
   const [logError, setLogError] = useState('');
 
+  const isSuperadmin = currentUser.role === 'superadmin';
+
   const parsedBulk = useMemo(
-    () => parseBulkUndeliveryInput(bulkInput, defaultEntryDate),
-    [bulkInput, defaultEntryDate]
+    () =>
+      parseBulkUndeliveryInput(
+        bulkInput,
+        defaultEntryDate,
+        isSuperadmin ? bulkDateOrder : 'DMY'
+      ),
+    [bulkInput, defaultEntryDate, bulkDateOrder, isSuperadmin]
   );
 
   const previewCounts = useMemo(() => {
@@ -159,28 +169,6 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
       setBulkError('Gagal membaca file. Pastikan berformat CSV, TSV, atau TXT.');
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  };
-
-  const handleLoadAttachedCsv = async () => {
-    setLoadingAttached(true);
-    setBulkError('');
-    setBulkSummary(null);
-    try {
-      const resp = await fetch(ATTACHED_MONITORING_CSV_URL);
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status}`);
-      }
-      const text = await resp.text();
-      setBulkInput(text);
-      setUploadedFileName('Monitoring_Undelivery_73db8f75 (Lampiran)');
-      onNotify('File lampiran Monitoring_Undelivery berhasil dimuat. Cek ringkasan lalu simpan.');
-    } catch {
-      setBulkError(
-        'Gagal memuat file lampiran otomatis. Silakan gunakan tombol Upload CSV / TSV.'
-      );
-    } finally {
-      setLoadingAttached(false);
     }
   };
 
@@ -425,6 +413,21 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
           </div>
 
           <div className="flex shrink-0 flex-wrap items-end gap-2">
+            {isSuperadmin && (
+              <div>
+                <label className="mb-1 block text-[10px] font-bold uppercase text-slate-500">
+                  Format Tanggal
+                </label>
+                <select
+                  value={bulkDateOrder}
+                  onChange={(e) => setBulkDateOrder(e.target.value as UndeliveryDateOrder)}
+                  className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
+                >
+                  <option value="DMY">DD/MM (Indonesia)</option>
+                  <option value="MDY">MM/DD (US / Sheets)</option>
+                </select>
+              </div>
+            )}
             <div>
               <label className="mb-1 block text-[10px] font-bold uppercase text-slate-500">
                 Tgl Entry Default
@@ -443,15 +446,6 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
               onChange={handleFileChange}
               className="hidden"
             />
-            <button
-              type="button"
-              onClick={handleLoadAttachedCsv}
-              disabled={loadingAttached}
-              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-600/30 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800 transition hover:bg-emerald-600 hover:text-white disabled:opacity-60"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>{loadingAttached ? 'Memuat...' : 'Muat Data Lampiran (236 Resi)'}</span>
-            </button>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -709,6 +703,15 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
           </div>
         )}
       </div>
+
+      {/* Bulk swapped DD/MM <-> MM/DD date fixer (Superadmin only) */}
+      {isSuperadmin && (
+        <UndeliveryDateFixCard
+          currentUser={currentUser}
+          itemsById={itemsById}
+          onNotify={onNotify}
+        />
+      )}
     </div>
   );
 };

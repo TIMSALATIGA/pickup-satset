@@ -2981,6 +2981,77 @@ export async function updateUndeliveryEntryDetails(
   }
 }
 
+export async function batchSwapUndeliveryEntryDates(
+  actor: UserProfile,
+  entries: Array<{ item: UndeliveryItem; newTglEntryIso: string }>,
+  options: { onProgress?: (done: number, total: number) => void } = {}
+): Promise<{ updated: number }> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  if (effectiveRole !== 'superadmin') {
+    throw new Error(
+      'Hanya Control Tower Lead (Superadmin) yang dapat menggunakan fitur Koreksi Tanggal Terbalik.'
+    );
+  }
+
+  const valid = entries
+    .map((e) => ({
+      item: e.item,
+      safeId: sanitizeAwbDocId(e.item.id || e.item.awb),
+      newIso: toIsoDateKey(e.newTglEntryIso),
+    }))
+    .filter((e) => e.safeId && e.newIso && e.newIso !== e.item.tglEntry);
+
+  if (valid.length === 0) return { updated: 0 };
+
+  const actorName = safeUndeliveryActorName(actor);
+  let committed = 0;
+  options.onProgress?.(0, valid.length);
+
+  for (let i = 0; i < valid.length; i += UNDELIVERY_BATCH_MAX_ITEMS) {
+    const slice = valid.slice(i, i + UNDELIVERY_BATCH_MAX_ITEMS);
+    const batch = writeBatch(db);
+
+    for (const entry of slice) {
+      batch.update(doc(db, 'undelivery_items', entry.safeId), {
+        tglEntry: entry.newIso,
+        updatedById: actor.uid,
+        updatedByName: actorName,
+        updatedAt: serverTimestamp(),
+      });
+
+      const logId = makeUndeliveryLogId('dfix');
+      batch.set(doc(db, 'undelivery_items', entry.safeId, 'logs', logId), {
+        awb: entry.item.awb,
+        statusMonitoring: entry.item.statusMonitoring,
+        lastUpdateSistem: entry.item.lastUpdateSistem || 'UNDEL',
+        catatan: clampUndelivery(
+          `Koreksi tanggal terbalik (DD↔MM): ${entry.item.tglEntry || '-'} -> ${entry.newIso}`,
+          UNDELIVERY_LIMITS.logNoteMax
+        ),
+        source: 'edit' as UndeliveryLogSource,
+        actorId: actor.uid,
+        actorName,
+        actorRole: effectiveRole,
+        timestamp: serverTimestamp(),
+      });
+    }
+
+    try {
+      await batch.commit();
+      committed += slice.length;
+      options.onProgress?.(committed, valid.length);
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.UPDATE,
+        `undelivery_items (koreksi tanggal batch)`
+      );
+    }
+  }
+
+  return { updated: committed };
+}
+
 export interface BulkImportSummary {
   added: number;
   overwritten: number;

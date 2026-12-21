@@ -786,7 +786,29 @@ export function formatJakartaDateTime(date: Date = new Date()): string {
   return `${String(p.day).padStart(2, '0')}/${String(p.month).padStart(2, '0')}/${p.year} ${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
 }
 
-export function parseFlexibleUndeliveryDate(val: string | Date | null | undefined): Date | null {
+export type UndeliveryDateOrder = 'DMY' | 'MDY';
+
+function resolveDayMonth(
+  first: number,
+  second: number,
+  order: UndeliveryDateOrder
+): { day: number; month: number } | null {
+  let day = order === 'MDY' ? second : first;
+  let month = order === 'MDY' ? first : second;
+  // Unambiguous fallback: if preferred month exceeds 12 and day fits in 1..12, swap cleanly
+  if (month > 12 && day >= 1 && day <= 12) {
+    const tmp = day;
+    day = month;
+    month = tmp;
+  }
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return { day, month };
+}
+
+export function parseFlexibleUndeliveryDate(
+  val: string | Date | null | undefined,
+  order: UndeliveryDateOrder = 'DMY'
+): Date | null {
   if (!val) return null;
   if (val instanceof Date) {
     if (Number.isNaN(val.getTime())) return null;
@@ -806,26 +828,26 @@ export function parseFlexibleUndeliveryDate(val: string | Date | null | undefine
     return Number.isNaN(d.getTime()) ? null : d;
   }
 
-  // dd/MM/yyyy or dd-MM-yyyy
+  // dd/MM/yyyy or MM/dd/yyyy
   m = clean.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
   if (m) {
-    const day = Number(m[1]);
-    const month = Number(m[2]);
+    const dm = resolveDayMonth(Number(m[1]), Number(m[2]), order);
+    if (!dm) return null;
     const year = Number(m[3]);
-    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-    const d = new Date(year, month - 1, day, 12, 0, 0, 0);
-    return Number.isNaN(d.getTime()) ? null : d;
+    const d = new Date(year, dm.month - 1, dm.day, 12, 0, 0, 0);
+    if (Number.isNaN(d.getTime()) || d.getMonth() !== dm.month - 1) return null;
+    return d;
   }
 
-  // dd/MM/yy or dd-MM-yy
+  // dd/MM/yy or MM/dd/yy
   m = clean.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2})$/);
   if (m) {
-    const day = Number(m[1]);
-    const month = Number(m[2]);
+    const dm = resolveDayMonth(Number(m[1]), Number(m[2]), order);
+    if (!dm) return null;
     const year = 2000 + Number(m[3]);
-    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-    const d = new Date(year, month - 1, day, 12, 0, 0, 0);
-    return Number.isNaN(d.getTime()) ? null : d;
+    const d = new Date(year, dm.month - 1, dm.day, 12, 0, 0, 0);
+    if (Number.isNaN(d.getTime()) || d.getMonth() !== dm.month - 1) return null;
+    return d;
   }
 
   // dd-Dec-26 or 1-Dec-2026
@@ -840,18 +862,39 @@ export function parseFlexibleUndeliveryDate(val: string | Date | null | undefine
     return Number.isNaN(d.getTime()) ? null : d;
   }
 
-  // dd/MM or dd-MM (current Jakarta year)
+  // dd/MM or MM/dd (current Jakarta year)
   m = clean.match(/^(\d{1,2})[/-](\d{1,2})$/);
   if (m) {
-    const day = Number(m[1]);
-    const month = Number(m[2]);
-    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const dm = resolveDayMonth(Number(m[1]), Number(m[2]), order);
+    if (!dm) return null;
     const nowYear = getJakartaParts(new Date()).year;
-    const d = new Date(nowYear, month - 1, day, 12, 0, 0, 0);
-    return Number.isNaN(d.getTime()) ? null : d;
+    const d = new Date(nowYear, dm.month - 1, dm.day, 12, 0, 0, 0);
+    if (Number.isNaN(d.getTime()) || d.getMonth() !== dm.month - 1) return null;
+    return d;
   }
 
   return null;
+}
+
+export function swapIsoDayMonth(iso: string | null | undefined): string | null {
+  const m = String(iso || '')
+    .trim()
+    .match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (day < 1 || day > 12 || month < 1 || month > 12 || day === month) return null;
+  const swapped = new Date(year, day - 1, month, 12, 0, 0, 0);
+  if (
+    Number.isNaN(swapped.getTime()) ||
+    swapped.getFullYear() !== year ||
+    swapped.getMonth() !== day - 1 ||
+    swapped.getDate() !== month
+  ) {
+    return null;
+  }
+  return `${year}-${String(day).padStart(2, '0')}-${String(month).padStart(2, '0')}`;
 }
 
 export function isDateLikeToken(val: string): boolean {
@@ -863,8 +906,11 @@ export function isDateLikeToken(val: string): boolean {
   );
 }
 
-export function toIsoDateKey(val: string | Date | null | undefined): string {
-  const d = parseFlexibleUndeliveryDate(val);
+export function toIsoDateKey(
+  val: string | Date | null | undefined,
+  order: UndeliveryDateOrder = 'DMY'
+): string {
+  const d = parseFlexibleUndeliveryDate(val, order);
   if (!d) return '';
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');

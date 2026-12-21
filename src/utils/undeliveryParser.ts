@@ -1,5 +1,6 @@
 import {
   UNDELIVERY_LIMITS,
+  UndeliveryDateOrder,
   UndeliveryStatus,
   detectUndeliveryStatus,
   getJakartaTodayIso,
@@ -128,7 +129,8 @@ function isFullExportRow(cols: string[]): boolean {
  */
 export function parseBulkUndeliveryInput(
   rawText: string,
-  defaultTglEntryIso?: string
+  defaultTglEntryIso?: string,
+  dateOrder: UndeliveryDateOrder = 'DMY'
 ): BulkParseResult {
   const normalizedLines = String(rawText || '')
     .replace(/^\uFEFF/, '')
@@ -194,8 +196,8 @@ export function parseBulkUndeliveryInput(
       // Detect Monitoring_Undelivery shifted date pattern:
       // AWB, 19/12/2026, 15/12/26, SHIPPER, , DEST, H+02, OPEN, UNDEL, REMARK, ,
       if (isDateLikeToken(col1) && isDateLikeToken(col2) && cols.length >= 10) {
-        tglInputWeb = toIsoDateKey(col1) || todayIso;
-        tglEntry = toIsoDateKey(col2);
+        tglInputWeb = toIsoDateKey(col1, dateOrder) || todayIso;
+        tglEntry = toIsoDateKey(col2, dateOrder);
         shipper = clamp(cols[3] || '', UNDELIVERY_LIMITS.shipperMax);
         consignee = clamp(cols[4] || '', UNDELIVERY_LIMITS.consigneeMax);
         dest = clamp(cols[5] || '', UNDELIVERY_LIMITS.destMax).toUpperCase();
@@ -206,7 +208,7 @@ export function parseBulkUndeliveryInput(
         if (col1.toUpperCase() === '#N/A' || col1 === '' || col1 === '-') {
           tglEntry = '';
         } else {
-          tglEntry = toIsoDateKey(col1);
+          tglEntry = toIsoDateKey(col1, dateOrder);
         }
         shipper = clamp(cols[2] || '', UNDELIVERY_LIMITS.shipperMax);
         consignee = clamp(cols[3] || '', UNDELIVERY_LIMITS.consigneeMax);
@@ -264,7 +266,7 @@ export function parseBulkUndeliveryInput(
         tglEntry = '';
         offset = 2;
       } else if (isDateLikeToken(col1)) {
-        const parsed = toIsoDateKey(col1);
+        const parsed = toIsoDateKey(col1, dateOrder);
         if (parsed) {
           tglEntry = parsed;
           offset = 2;

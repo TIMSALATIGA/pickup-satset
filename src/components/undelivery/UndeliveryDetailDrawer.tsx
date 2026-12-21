@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowLeftRight,
   CheckCircle2,
   Clock,
   Copy,
@@ -20,6 +21,7 @@ import {
   formatJakartaDateTime,
   formatUndeliveryDateDisplay,
   isUndeliveryClosed,
+  swapIsoDayMonth,
 } from '../../types';
 import {
   UNDELIVERY_LOG_SOURCE_LABELS,
@@ -337,6 +339,20 @@ export const UndeliveryDetailDrawer: React.FC<UndeliveryDetailDrawerProps> = ({
                       onChange={(e) => setEditTglEntry(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
                     />
+                    {currentUser.role === 'superadmin' && (() => {
+                      const swapped = swapIsoDayMonth(editTglEntry);
+                      if (!swapped) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => setEditTglEntry(swapped)}
+                          className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold text-amber-800 transition hover:bg-amber-100"
+                        >
+                          <ArrowLeftRight className="h-3 w-3" />
+                          Tukar Tgl ↔ Bln ({formatUndeliveryDateDisplay(swapped)})
+                        </button>
+                      );
+                    })()}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
