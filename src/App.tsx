@@ -96,13 +96,13 @@ type WorkspaceView =
 const WORKSPACE_NAV: { id: WorkspaceView; label: string; icon: typeof ClipboardList }[] = [
   { id: 'cs', label: 'Input Pickup', icon: ClipboardList },
   { id: 'pickup_list', label: 'Pickup List', icon: ListChecks },
-  { id: 'complaints', label: 'Tiket Komplain', icon: MessageSquareWarning },
+  { id: 'complaints', label: 'Complain & Undelivery', icon: MessageSquareWarning },
   { id: 'retur', label: 'Serah Terima Return', icon: PackageMinus },
   { id: 'customers', label: 'Buku Pelanggan', icon: BookUser },
-  { id: 'kurir', label: 'Rider & Driver PWA', icon: Smartphone },
-  { id: 'admin', label: 'Hub & Traffic Admin', icon: PackageCheck },
+  { id: 'kurir', label: 'Tugas Lapangan', icon: Smartphone },
+  { id: 'admin', label: 'Monitoring Kurir', icon: PackageCheck },
   { id: 'atasan', label: 'Dashboard', icon: BarChart3 },
-  { id: 'superadmin', label: 'Control Tower Lead', icon: Users },
+  { id: 'superadmin', label: 'Manajemen Akun', icon: Users },
 ];
 
 const SIDEBAR_MINIMIZED_KEY = 'jne_salatiga_sidebar_minimized';
@@ -1214,7 +1214,7 @@ export default function App() {
                     !isCourierShiftStarted
                   ) {
                     showToast(
-                      'Tugas masih terkunci. Tekan tombol Start terlebih dahulu di Rider & Driver PWA.'
+                      'Tugas masih terkunci. Tekan tombol Start terlebih dahulu di menu Tugas Lapangan.'
                     );
                     return;
                   }
