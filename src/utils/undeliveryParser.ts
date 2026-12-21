@@ -359,3 +359,89 @@ export function parseSyncApexInput(rawText: string): ApexParseResult {
     invalidRows,
   };
 }
+
+export interface ParsedLogHistoryRow {
+  awb: string;
+  docId: string;
+  timestampText: string;
+  statusMonitoring: UndeliveryStatus;
+  lastUpdateSistem: string;
+  catatan: string;
+}
+
+export interface LogHistoryParseResult {
+  rows: ParsedLogHistoryRow[];
+  invalidRows: number;
+}
+
+/**
+ * Parses Google Sheets Log_History export matching kode.gs HEADERS_LOG:
+ * TIMESTAMP | AWB | STATUS_MONITORING | LAST_UPDATE_SISTEM | CATATAN_FOLLOW_UP
+ */
+export function parseLogHistoryInput(rawText: string): LogHistoryParseResult {
+  const normalizedLines = String(rawText || '')
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim() !== '');
+
+  if (normalizedLines.length === 0) {
+    return { rows: [], invalidRows: 0 };
+  }
+
+  const delimiter = detectDelimiter(normalizedLines);
+  const rows: ParsedLogHistoryRow[] = [];
+  let invalidRows = 0;
+
+  for (const line of normalizedLines) {
+    const cols = splitDelimitedLine(line, delimiter);
+    const col0 = String(cols[0] || '').trim();
+    const col1 = String(cols[1] || '').trim();
+    const col0Up = col0.toUpperCase();
+    const col1Up = col1.toUpperCase();
+
+    // Skip header row
+    if (
+      col0Up === 'TIMESTAMP' ||
+      col0Up === 'TANGGAL' ||
+      col0Up === 'WAKTU' ||
+      isHeaderAwb(col1)
+    ) {
+      if (col0Up === 'TIMESTAMP' || col0Up === 'TANGGAL' || col0Up === 'WAKTU' || col1Up === 'AWB' || col1Up === 'NO RESI' || col1Up === 'NO_RESI' || col1Up === 'CONNOTE') {
+        continue;
+      }
+      invalidRows++;
+      continue;
+    }
+
+    const awb = clamp(col1, UNDELIVERY_LIMITS.awbMax).toUpperCase();
+    const docId = sanitizeAwbDocId(awb);
+    if (docId.length < UNDELIVERY_LIMITS.awbMin) {
+      invalidRows++;
+      continue;
+    }
+
+    const timestampText = clamp(col0, UNDELIVERY_LIMITS.tglFollowUpTextMax);
+    const rawStatus = String(cols[2] || '').trim();
+    const lastUpdateSistem = clamp(
+      cols[3] || 'UNDEL',
+      UNDELIVERY_LIMITS.lastUpdateSistemMax
+    ).toUpperCase();
+    const rawCatatan = clamp(cols[4] || '', UNDELIVERY_LIMITS.logNoteMax);
+    const statusMonitoring = rawStatus
+      ? normalizeUndeliveryStatus(rawStatus, Boolean(rawCatatan))
+      : detectUndeliveryStatus(lastUpdateSistem, 'IN PROGRESS');
+
+    rows.push({
+      awb,
+      docId,
+      timestampText,
+      statusMonitoring,
+      lastUpdateSistem: lastUpdateSistem || 'UNDEL',
+      catatan: rawCatatan || `(Riwayat status: ${statusMonitoring})`,
+    });
+  }
+
+  return { rows, invalidRows };
+}
+

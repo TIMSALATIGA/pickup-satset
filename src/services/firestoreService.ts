@@ -66,7 +66,11 @@ import {
   sanitizeAwbDocId,
   toIsoDateKey,
 } from '../types';
-import type { ParsedApexRow, ParsedUndeliveryImportRow } from '../utils/undeliveryParser';
+import type {
+  ParsedApexRow,
+  ParsedLogHistoryRow,
+  ParsedUndeliveryImportRow,
+} from '../utils/undeliveryParser';
 
 function toDate(val: unknown): Date | null {
   if (!val) return null;
@@ -3053,10 +3057,12 @@ export async function bulkImportUndeliveryItems(
         }
         batch.set(itemRef, masterPayload);
 
-        const noteParts = [
+        const noteParts: string[] = [];
+        if (r.tglFollowUpText) noteParts.push(`[${r.tglFollowUpText}]`);
+        noteParts.push(
           r.sourceFormat === 'full_export' ? 'Import CSV Monitoring' : 'Input awal import',
-          `(${r.statusMonitoring} | Sistem: ${r.lastUpdateSistem || 'UNDEL'})`,
-        ];
+          `(${r.statusMonitoring} | Sistem: ${r.lastUpdateSistem || 'UNDEL'})`
+        );
         if (r.lastFollowUp) noteParts.push(`FU: ${r.lastFollowUp}`);
         else if (r.remarkSistem) noteParts.push(`- ${r.remarkSistem}`);
 
@@ -3090,14 +3096,18 @@ export async function bulkImportUndeliveryItems(
         };
         batch.update(itemRef, updatePayload);
 
+        const overwriteParts: string[] = [];
+        if (r.tglFollowUpText) overwriteParts.push(`[${r.tglFollowUpText}]`);
+        overwriteParts.push(
+          `Update timpa via import (${r.statusMonitoring} | Sistem: ${r.lastUpdateSistem || 'UNDEL'})`
+        );
+        if (r.lastFollowUp) overwriteParts.push(`FU: ${r.lastFollowUp}`);
+
         batch.set(doc(db, 'undelivery_items', r.docId, 'logs', logId), {
           awb: r.awb,
           statusMonitoring: r.statusMonitoring,
           lastUpdateSistem: r.lastUpdateSistem || ex.lastUpdateSistem || 'UNDEL',
-          catatan: clampUndelivery(
-            `Update timpa via import (${r.statusMonitoring} | Sistem: ${r.lastUpdateSistem || 'UNDEL'})`,
-            UNDELIVERY_LIMITS.logNoteMax
-          ),
+          catatan: clampUndelivery(overwriteParts.join(' '), UNDELIVERY_LIMITS.logNoteMax),
           source: 'import' as UndeliveryLogSource,
           actorId: actor.uid,
           actorName,
@@ -3118,6 +3128,71 @@ export async function bulkImportUndeliveryItems(
     added: toCreate.length,
     overwritten: toOverwrite.length,
     skipped,
+  };
+}
+
+export interface LogHistoryImportSummary {
+  added: number;
+  skippedNoAwb: number;
+}
+
+const UNDELIVERY_LOG_BATCH_MAX = 350;
+
+export async function bulkImportUndeliveryLogs(
+  actor: UserProfile,
+  parsedLogs: ParsedLogHistoryRow[],
+  existingItemsById: Map<string, UndeliveryItem>
+): Promise<LogHistoryImportSummary> {
+  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  assertUndeliveryAccess(effectiveRole);
+
+  const actorName = safeUndeliveryActorName(actor);
+  const validLogs: ParsedLogHistoryRow[] = [];
+  let skippedNoAwb = 0;
+
+  for (const row of parsedLogs) {
+    if (!existingItemsById.has(row.docId)) {
+      skippedNoAwb++;
+      continue;
+    }
+    validLogs.push(row);
+  }
+
+  for (let i = 0; i < validLogs.length; i += UNDELIVERY_LOG_BATCH_MAX) {
+    const slice = validLogs.slice(i, i + UNDELIVERY_LOG_BATCH_MAX);
+    const batch = writeBatch(db);
+
+    for (let j = 0; j < slice.length; j++) {
+      const r = slice[j];
+      const existing = existingItemsById.get(r.docId)!;
+      const logId = makeUndeliveryLogId(`hlog${i + j}`);
+      const noteText = r.timestampText
+        ? `[${r.timestampText}] ${r.catatan}`
+        : r.catatan;
+
+      batch.set(doc(db, 'undelivery_items', r.docId, 'logs', logId), {
+        awb: existing.awb,
+        statusMonitoring: r.statusMonitoring,
+        lastUpdateSistem: r.lastUpdateSistem || existing.lastUpdateSistem || 'UNDEL',
+        catatan: clampUndelivery(noteText, UNDELIVERY_LIMITS.logNoteMax),
+        source: 'import' as UndeliveryLogSource,
+        actorId: actor.uid,
+        actorName,
+        actorRole: effectiveRole,
+        timestamp: serverTimestamp(),
+      });
+    }
+
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'undelivery_items/*/logs (bulk import)');
+    }
+  }
+
+  return {
+    added: validLogs.length,
+    skippedNoAwb,
   };
 }
 

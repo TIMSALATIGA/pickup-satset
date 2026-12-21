@@ -1,12 +1,27 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { CheckCircle2, FileSpreadsheet, PlusCircle, Upload, AlertTriangle } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  History,
+  PlusCircle,
+  Upload,
+} from 'lucide-react';
 import {
   BulkImportSummary,
+  LogHistoryImportSummary,
   bulkImportUndeliveryItems,
+  bulkImportUndeliveryLogs,
   createSingleUndeliveryItem,
 } from '../../services/firestoreService';
 import { UndeliveryItem, UserProfile, getJakartaTodayIso } from '../../types';
-import { parseBulkUndeliveryInput } from '../../utils/undeliveryParser';
+import {
+  parseBulkUndeliveryInput,
+  parseLogHistoryInput,
+} from '../../utils/undeliveryParser';
+
+const ATTACHED_MONITORING_CSV_URL = '/assets/aistudio/Monitoring_Undelivery_73db8f75';
 
 interface UndeliveryImportTabProps {
   currentUser: UserProfile;
@@ -21,6 +36,7 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
 }) => {
   const todayIso = useMemo(() => getJakartaTodayIso(), []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const logFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Single entry form
   const [singleAwb, setSingleAwb] = useState('');
@@ -42,9 +58,17 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
   const [bulkInput, setBulkInput] = useState('');
   const [overwriteExisting, setOverwriteExisting] = useState(false);
   const [importingBulk, setImportingBulk] = useState(false);
+  const [loadingAttached, setLoadingAttached] = useState(false);
   const [uploadedFileName, setUploadedFileName] = useState('');
   const [bulkSummary, setBulkSummary] = useState<BulkImportSummary | null>(null);
   const [bulkError, setBulkError] = useState('');
+
+  // Log_History import form
+  const [logInput, setLogInput] = useState('');
+  const [logFileName, setLogFileName] = useState('');
+  const [importingLogs, setImportingLogs] = useState(false);
+  const [logSummary, setLogSummary] = useState<LogHistoryImportSummary | null>(null);
+  const [logError, setLogError] = useState('');
 
   const parsedBulk = useMemo(
     () => parseBulkUndeliveryInput(bulkInput, defaultEntryDate),
@@ -60,6 +84,18 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
     }
     return { newCount, existingCount };
   }, [parsedBulk.rows, itemsById]);
+
+  const parsedLogs = useMemo(() => parseLogHistoryInput(logInput), [logInput]);
+
+  const logPreviewCounts = useMemo(() => {
+    let matchedCount = 0;
+    let missingAwbCount = 0;
+    for (const r of parsedLogs.rows) {
+      if (itemsById.has(r.docId)) matchedCount++;
+      else missingAwbCount++;
+    }
+    return { matchedCount, missingAwbCount };
+  }, [parsedLogs.rows, itemsById]);
 
   const handleSingleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,6 +161,28 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
     }
   };
 
+  const handleLoadAttachedCsv = async () => {
+    setLoadingAttached(true);
+    setBulkError('');
+    setBulkSummary(null);
+    try {
+      const resp = await fetch(ATTACHED_MONITORING_CSV_URL);
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const text = await resp.text();
+      setBulkInput(text);
+      setUploadedFileName('Monitoring_Undelivery_73db8f75 (Lampiran)');
+      onNotify('File lampiran Monitoring_Undelivery berhasil dimuat. Cek ringkasan lalu simpan.');
+    } catch {
+      setBulkError(
+        'Gagal memuat file lampiran otomatis. Silakan gunakan tombol Upload CSV / TSV.'
+      );
+    } finally {
+      setLoadingAttached(false);
+    }
+  };
+
   const handleBulkImport = async () => {
     if (parsedBulk.rows.length === 0) {
       setBulkError('Paste data dari Excel atau upload file CSV terlebih dahulu.');
@@ -151,6 +209,56 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
       onNotify(msg);
     } finally {
       setImportingBulk(false);
+    }
+  };
+
+  const handleLogFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setLogInput(text);
+      setLogFileName(file.name);
+      setLogSummary(null);
+      setLogError('');
+      onNotify(`File riwayat "${file.name}" dimuat. Cek kecocokan AWB sebelum import.`);
+    } catch {
+      setLogError('Gagal membaca file riwayat. Pastikan berformat CSV, TSV, atau TXT.');
+    } finally {
+      if (logFileInputRef.current) logFileInputRef.current.value = '';
+    }
+  };
+
+  const handleLogBulkImport = async () => {
+    if (parsedLogs.rows.length === 0) {
+      setLogError('Paste isi sheet Log_History atau upload file CSV terlebih dahulu.');
+      return;
+    }
+    if (logPreviewCounts.matchedCount === 0) {
+      setLogError(
+        'Tidak ada AWB yang cocok dengan data Master. Import data Master resi terlebih dahulu.'
+      );
+      return;
+    }
+
+    setImportingLogs(true);
+    setLogError('');
+    setLogSummary(null);
+    try {
+      const res = await bulkImportUndeliveryLogs(currentUser, parsedLogs.rows, itemsById);
+      setLogSummary(res);
+      setLogInput('');
+      setLogFileName('');
+      const msg = `Riwayat diimport: ${res.added} log ditambahkan${
+        res.skippedNoAwb > 0 ? ` (${res.skippedNoAwb} dilewati karena AWB belum ada di Master)` : ''
+      }.`;
+      onNotify(msg);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengimport riwayat follow up.';
+      setLogError(msg);
+      onNotify(msg);
+    } finally {
+      setImportingLogs(false);
     }
   };
 
@@ -332,6 +440,15 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
             />
             <button
               type="button"
+              onClick={handleLoadAttachedCsv}
+              disabled={loadingAttached}
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-600/30 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800 transition hover:bg-emerald-600 hover:text-white disabled:opacity-60"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{loadingAttached ? 'Memuat...' : 'Muat Data Lampiran (236 Resi)'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
               className="inline-flex items-center gap-1.5 rounded-full border border-[#0F3D4C]/30 bg-[#0F3D4C]/5 px-4 py-2 text-xs font-bold text-[#0F3D4C] transition hover:bg-[#0F3D4C] hover:text-white"
             >
@@ -446,6 +563,141 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
               Berhasil menambah {bulkSummary.added} resi baru
               {bulkSummary.overwritten > 0 ? `, memperbarui ${bulkSummary.overwritten} resi` : ''}{' '}
               ({bulkSummary.skipped} duplikat dilewati).
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Bulk import Log_History (multi-row follow-up history) */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
+        <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
+              <History className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-extrabold text-[#0A2C37]">
+                Import Riwayat Follow Up (Sheet Log_History)
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                File lampiran{' '}
+                <span className="font-mono text-[11px] text-slate-700">
+                  Monitoring_Undelivery
+                </span>{' '}
+                hanya memuat 1 follow-up terakhir per resi (ikut tersimpan otomatis saat import
+                Master di atas). Untuk seluruh riwayat lama, ekspor tab{' '}
+                <span className="font-mono text-[11px] text-slate-700">Log_History</span> dari
+                Google Sheets sebagai CSV lalu upload atau paste di sini.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-end gap-2">
+            <input
+              ref={logFileInputRef}
+              type="file"
+              accept=".csv,.tsv,.txt,text/csv,text/plain"
+              onChange={handleLogFileChange}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => logFileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#0F3D4C]/30 bg-[#0F3D4C]/5 px-4 py-2 text-xs font-bold text-[#0F3D4C] transition hover:bg-[#0F3D4C] hover:text-white"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>Upload CSV Log_History</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="mb-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-[11px] text-slate-600">
+          Format: TIMESTAMP [Tab/Koma] AWB [Tab/Koma] STATUS_MONITORING [Tab/Koma]
+          LAST_UPDATE_SISTEM [Tab/Koma] CATATAN_FOLLOW_UP
+        </div>
+
+        {logFileName && (
+          <div className="mb-2 flex items-center justify-between rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-[11px] font-semibold text-sky-800">
+            <span>File riwayat dimuat: {logFileName}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setLogInput('');
+                setLogFileName('');
+              }}
+              className="text-sky-700 underline hover:text-sky-900"
+            >
+              Bersihkan
+            </button>
+          </div>
+        )}
+
+        <textarea
+          rows={6}
+          value={logInput}
+          onChange={(e) => {
+            setLogInput(e.target.value);
+            if (logError) setLogError('');
+          }}
+          placeholder="Paste baris dari tab Log_History Google Sheets di sini, atau klik Upload CSV Log_History..."
+          className="w-full rounded-xl border border-slate-300 bg-slate-50/50 p-3 font-mono text-xs text-slate-800 focus:border-[#0F3D4C] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/15"
+        />
+
+        {parsedLogs.rows.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs">
+            <span className="font-bold text-[#0A2C37]">
+              Terdeteksi: {parsedLogs.rows.length} baris log
+            </span>
+            <span className="font-semibold text-emerald-700">
+              Cocok AWB Master: {logPreviewCounts.matchedCount}
+            </span>
+            {logPreviewCounts.missingAwbCount > 0 && (
+              <span className="font-semibold text-amber-700">
+                AWB belum ada di Master: {logPreviewCounts.missingAwbCount} (akan dilewati)
+              </span>
+            )}
+            {parsedLogs.invalidRows > 0 && (
+              <span className="text-rose-600">Tidak valid: {parsedLogs.invalidRows}</span>
+            )}
+          </div>
+        )}
+
+        <div className="mt-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <p className="text-[11px] text-slate-500">
+            Catatan: Import Master terlebih dahulu agar AWB cocok. Tanggal asli log otomatis
+            disimpan di awal teks catatan (mis. <span className="font-mono">[16/12/2026 19:20]</span>).
+            Hindari import file log yang sama dua kali.
+          </p>
+
+          <button
+            type="button"
+            onClick={handleLogBulkImport}
+            disabled={importingLogs || logPreviewCounts.matchedCount === 0}
+            className="shrink-0 rounded-full bg-[#0F3D4C] px-6 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#0A2C37] disabled:opacity-50"
+          >
+            {importingLogs
+              ? 'Mengimport Riwayat...'
+              : logPreviewCounts.matchedCount > 0
+                ? `Import ${logPreviewCounts.matchedCount} Riwayat Follow Up`
+                : 'Import Riwayat Follow Up'}
+          </button>
+        </div>
+
+        {logError && (
+          <p className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700">
+            {logError}
+          </p>
+        )}
+
+        {logSummary && (
+          <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>
+              Berhasil mengimport {logSummary.added} riwayat follow up
+              {logSummary.skippedNoAwb > 0
+                ? ` (${logSummary.skippedNoAwb} dilewati karena AWB belum ada di Master)`
+                : ''}
+              .
             </span>
           </div>
         )}
