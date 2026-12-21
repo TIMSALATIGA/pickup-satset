@@ -67,6 +67,7 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
   const [logInput, setLogInput] = useState('');
   const [logFileName, setLogFileName] = useState('');
   const [importingLogs, setImportingLogs] = useState(false);
+  const [logProgress, setLogProgress] = useState<{ done: number; total: number } | null>(null);
   const [logSummary, setLogSummary] = useState<LogHistoryImportSummary | null>(null);
   const [logError, setLogError] = useState('');
 
@@ -242,10 +243,13 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
     }
 
     setImportingLogs(true);
+    setLogProgress({ done: 0, total: logPreviewCounts.matchedCount });
     setLogError('');
     setLogSummary(null);
     try {
-      const res = await bulkImportUndeliveryLogs(currentUser, parsedLogs.rows, itemsById);
+      const res = await bulkImportUndeliveryLogs(currentUser, parsedLogs.rows, itemsById, {
+        onProgress: (done, total) => setLogProgress({ done, total }),
+      });
       setLogSummary(res);
       setLogInput('');
       setLogFileName('');
@@ -259,6 +263,7 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
       onNotify(msg);
     } finally {
       setImportingLogs(false);
+      setLogProgress(null);
     }
   };
 
@@ -676,7 +681,9 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
             className="shrink-0 rounded-full bg-[#0F3D4C] px-6 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#0A2C37] disabled:opacity-50"
           >
             {importingLogs
-              ? 'Mengimport Riwayat...'
+              ? logProgress
+                ? `Mengimport ${logProgress.done} / ${logProgress.total}...`
+                : 'Mengimport Riwayat...'
               : logPreviewCounts.matchedCount > 0
                 ? `Import ${logPreviewCounts.matchedCount} Riwayat Follow Up`
                 : 'Import Riwayat Follow Up'}

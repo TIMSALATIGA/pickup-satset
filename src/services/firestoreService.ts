@@ -2659,7 +2659,10 @@ export async function saveReturMasterOption(
 // Undelivery & Exception Control Firestore Service
 // ---------------------------------------------------------------------------
 
-const UNDELIVERY_BATCH_MAX_ITEMS = 180; // 180 * 2 writes = 360 writes (safe under 500 limit)
+// Firestore security rules limit get/exists/existsAfter to 20 calls per batch.
+// Each undelivery log create calls existsAfter(undelivery_items/{awbId}) once per distinct parent,
+// plus 1 cached lookup for /users/{uid}. Keeping distinct parents <= 15 stays safely under 20.
+const UNDELIVERY_BATCH_MAX_ITEMS = 15;
 
 function safeUndeliveryActorName(actor: UserProfile): string {
   const n = String(actor.displayName || actor.email || 'Petugas').trim();
@@ -3141,31 +3144,70 @@ const UNDELIVERY_LOG_BATCH_MAX = 350;
 export async function bulkImportUndeliveryLogs(
   actor: UserProfile,
   parsedLogs: ParsedLogHistoryRow[],
-  existingItemsById: Map<string, UndeliveryItem>
+  existingItemsById: Map<string, UndeliveryItem>,
+  options: { onProgress?: (done: number, total: number) => void } = {}
 ): Promise<LogHistoryImportSummary> {
   const { effectiveRole } = await resolveFreshActorIdentity(actor);
   assertUndeliveryAccess(effectiveRole);
 
   const actorName = safeUndeliveryActorName(actor);
-  const validLogs: ParsedLogHistoryRow[] = [];
+  const logsByParent = new Map<string, ParsedLogHistoryRow[]>();
   let skippedNoAwb = 0;
+  let totalValid = 0;
 
   for (const row of parsedLogs) {
     if (!existingItemsById.has(row.docId)) {
       skippedNoAwb++;
       continue;
     }
-    validLogs.push(row);
+    const list = logsByParent.get(row.docId);
+    if (list) list.push(row);
+    else logsByParent.set(row.docId, [row]);
+    totalValid++;
   }
 
-  for (let i = 0; i < validLogs.length; i += UNDELIVERY_LOG_BATCH_MAX) {
-    const slice = validLogs.slice(i, i + UNDELIVERY_LOG_BATCH_MAX);
+  // Group logs into batches with at most UNDELIVERY_BATCH_MAX_ITEMS distinct parent AWBs
+  // and at most UNDELIVERY_LOG_BATCH_MAX total log writes per batch.
+  const batches: ParsedLogHistoryRow[][] = [];
+  let currentBatch: ParsedLogHistoryRow[] = [];
+  let currentParentCount = 0;
+
+  for (const group of logsByParent.values()) {
+    let offset = 0;
+    while (offset < group.length) {
+      const remainingCap = UNDELIVERY_LOG_BATCH_MAX - currentBatch.length;
+      if (
+        currentBatch.length > 0 &&
+        (currentParentCount >= UNDELIVERY_BATCH_MAX_ITEMS || remainingCap <= 0)
+      ) {
+        batches.push(currentBatch);
+        currentBatch = [];
+        currentParentCount = 0;
+      }
+
+      const take = Math.min(group.length - offset, UNDELIVERY_LOG_BATCH_MAX - currentBatch.length);
+      for (let k = 0; k < take; k++) {
+        currentBatch.push(group[offset + k]);
+      }
+      currentParentCount++;
+      offset += take;
+    }
+  }
+  if (currentBatch.length > 0) {
+    batches.push(currentBatch);
+  }
+
+  let committed = 0;
+  options.onProgress?.(0, totalValid);
+
+  for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+    const slice = batches[bIdx];
     const batch = writeBatch(db);
 
     for (let j = 0; j < slice.length; j++) {
       const r = slice[j];
       const existing = existingItemsById.get(r.docId)!;
-      const logId = makeUndeliveryLogId(`hlog${i + j}`);
+      const logId = makeUndeliveryLogId(`hlog${committed + j}`);
       const noteText = r.timestampText
         ? `[${r.timestampText}] ${r.catatan}`
         : r.catatan;
@@ -3185,13 +3227,20 @@ export async function bulkImportUndeliveryLogs(
 
     try {
       await batch.commit();
+      committed += slice.length;
+      options.onProgress?.(committed, totalValid);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'undelivery_items/*/logs (bulk import)');
+      const firstDocId = slice[0]?.docId || '*';
+      handleFirestoreError(
+        err,
+        OperationType.WRITE,
+        `undelivery_items/${firstDocId}/logs (batch ${bIdx + 1}/${batches.length})`
+      );
     }
   }
 
   return {
-    added: validLogs.length,
+    added: totalValid,
     skippedNoAwb,
   };
 }

@@ -73,6 +73,10 @@ export interface FirestoreErrorInfo {
 function describePathStage(path: string | null): string {
   if (!path) return '';
   if (path.startsWith('pickup_proofs')) return ' (unggah foto bukti)';
+  if (path.startsWith('undelivery_items') && path.includes('/logs')) {
+    return ' (riwayat follow up undelivery)';
+  }
+  if (path.startsWith('undelivery_items')) return ' (data undelivery)';
   if (path.includes('/logs')) return ' (catatan riwayat pickup)';
   if (path.startsWith('pickups')) return ' (pembaruan status pickup)';
   if (path.startsWith('courier_locations')) return ' (lokasi kurir)';
