@@ -59,6 +59,7 @@ export interface FirestoreErrorInfo {
   code: string;
   operationType: OperationType;
   path: string | null;
+  context?: Record<string, unknown>;
   authInfo: {
     userId?: string | null;
     emailVerified?: boolean | null;
@@ -117,7 +118,8 @@ function mapFriendlyFirestoreMessage(
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
-  path: string | null
+  path: string | null,
+  context?: Record<string, unknown>
 ): never {
   const code = (error as { code?: string })?.code || 'unknown';
   const rawMessage = error instanceof Error ? error.message : String(error);
@@ -127,6 +129,7 @@ export function handleFirestoreError(
     code,
     operationType,
     path,
+    ...(context ? { context } : {}),
     authInfo: {
       userId: auth.currentUser?.uid ?? null,
       emailVerified: auth.currentUser?.emailVerified ?? null,

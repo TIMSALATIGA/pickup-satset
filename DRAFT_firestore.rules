@@ -119,7 +119,7 @@ service cloud.firestore {
                 request.auth.token.email_verified == true &&
                 request.auth.token.email is string &&
                 get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.email is string &&
-                get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.email.lower() == request.auth.token.email.lower()
+                get(/databases/$(database)/documents/staff_accounts/$(assignedCourierId)).data.email.trim().lower() == request.auth.token.email.trim().lower()
               )
             )
           )

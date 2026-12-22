@@ -3,6 +3,37 @@ import { OperationType, db, handleFirestoreError } from '../firebase';
 
 const proofDataCache = new Map<string, string>();
 
+function encodeScaledJpeg(img: HTMLImageElement, maxDim: number, startQuality: number): string {
+  let { width, height } = img;
+  if (width > maxDim || height > maxDim) {
+    if (width >= height) {
+      height = Math.max(1, Math.round((height * maxDim) / width));
+      width = maxDim;
+    } else {
+      width = Math.max(1, Math.round((width * maxDim) / height));
+      height = maxDim;
+    }
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas tidak tersedia di browser.');
+  }
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+
+  let quality = startQuality;
+  let dataUrl = canvas.toDataURL('image/jpeg', quality);
+  while (dataUrl.length > 260_000 && quality > 0.35) {
+    quality = Math.max(0.3, quality - 0.1);
+    dataUrl = canvas.toDataURL('image/jpeg', quality);
+  }
+  return dataUrl;
+}
+
 export async function compressImageToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -11,40 +42,19 @@ export async function compressImageToDataUrl(file: File): Promise<string> {
       const img = new Image();
       img.onerror = () => reject(new Error('File bukan gambar yang valid.'));
       img.onload = () => {
-        const maxDim = 760;
-        let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
-          if (width >= height) {
-            height = Math.round((height * maxDim) / width);
-            width = maxDim;
-          } else {
-            width = Math.round((width * maxDim) / height);
-            height = maxDim;
+        try {
+          let dataUrl = encodeScaledJpeg(img, 760, 0.65);
+          if (dataUrl.length > 340_000) {
+            dataUrl = encodeScaledJpeg(img, 560, 0.55);
           }
+          if (dataUrl.length > 340_000) {
+            reject(new Error('Ukuran foto terlalu besar setelah kompresi. Gunakan foto lain.'));
+            return;
+          }
+          resolve(dataUrl);
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error('Gagal mengompresi foto.'));
         }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Canvas tidak tersedia di browser.'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-
-        let quality = 0.65;
-        let dataUrl = canvas.toDataURL('image/jpeg', quality);
-        while (dataUrl.length > 260_000 && quality > 0.35) {
-          quality -= 0.1;
-          dataUrl = canvas.toDataURL('image/jpeg', quality);
-        }
-
-        if (dataUrl.length > 340_000) {
-          reject(new Error('Ukuran foto terlalu besar setelah kompresi. Gunakan foto lain.'));
-          return;
-        }
-
-        resolve(dataUrl);
       };
       img.src = String(reader.result);
     };
@@ -73,7 +83,10 @@ export async function uploadProofPhoto(
     proofDataCache.set(proofId, dataUrl);
     return `fsproof://${proofId}`;
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `pickup_proofs/${proofId}`);
+    handleFirestoreError(err, OperationType.CREATE, `pickup_proofs/${proofId}`, {
+      pickupId,
+      dataUrlSize: dataUrl.length,
+    });
   }
 }
 
@@ -84,7 +97,7 @@ export async function resolveProofPhotoUrl(src?: string): Promise<string> {
   }
 
   const proofId = src.slice('fsproof://'.length).trim();
-  if (!proofId) return '';
+  if (!proofId || !/^[a-zA-Z0-9_-]+$/.test(proofId)) return '';
 
   const cached = proofDataCache.get(proofId);
   if (cached) return cached;

@@ -53,6 +53,7 @@ import {
   UserRole,
   canAccessReturFeature,
   canDeleteComplaints,
+  canExecutePickupTasks,
   canManageCustomerDirectory,
   canManageReturAdmin,
   canMergeCustomerDuplicates,
@@ -1286,27 +1287,41 @@ export async function reopenFailedPickup(
 }
 
 async function resolveFreshActorIdentity(
-  actor: UserProfile
+  actor: UserProfile,
+  options: { requireFresh?: boolean } = {}
 ): Promise<{ effectiveRole: UserRole; safeActorName: string }> {
   let effectiveRole: UserRole = actor.role;
   let effectiveName = actor.displayName;
-  try {
-    const freshUserSnap = await getDoc(doc(db, 'users', actor.uid));
-    if (freshUserSnap.exists()) {
-      const freshData = freshUserSnap.data();
-      if (freshData.isActive === false) {
-        throw new Error('Akun Anda sedang dinonaktifkan oleh Control Tower Lead.');
+  const maxAttempts = options.requireFresh ? 2 : 1;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const freshUserSnap = await getDoc(doc(db, 'users', actor.uid));
+      if (freshUserSnap.exists()) {
+        const freshData = freshUserSnap.data();
+        if (freshData.isActive === false) {
+          throw new Error('Akun Anda sedang dinonaktifkan oleh Control Tower Lead.');
+        }
+        if (typeof freshData.role === 'string' && freshData.role) {
+          effectiveRole = freshData.role as UserRole;
+        }
+        if (typeof freshData.displayName === 'string' && freshData.displayName.trim()) {
+          effectiveName = freshData.displayName.trim();
+        }
       }
-      if (typeof freshData.role === 'string' && freshData.role) {
-        effectiveRole = freshData.role as UserRole;
+      break;
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('dinonaktifkan')) {
+        throw err;
       }
-      if (typeof freshData.displayName === 'string' && freshData.displayName.trim()) {
-        effectiveName = freshData.displayName.trim();
+      if (attempt < maxAttempts) {
+        continue;
       }
-    }
-  } catch (err) {
-    if (err instanceof Error && err.message.includes('dinonaktifkan')) {
-      throw err;
+      if (options.requireFresh) {
+        throw new Error(
+          'Gagal memverifikasi status akun terbaru. Periksa koneksi internet lalu coba kirim kembali.'
+        );
+      }
     }
   }
   return {
@@ -1597,10 +1612,32 @@ export async function updateCourierPickupStatus(
     | { status: 'picked_up'; proofPhotoUrl?: string; proofNote?: string }
     | { status: 'failed'; proofPhotoUrl?: string; failureReason: string; proofNote?: string }
 ): Promise<void> {
-  const { effectiveRole, safeActorName } = await resolveFreshActorIdentity(actor);
+  const { effectiveRole, safeActorName } = await resolveFreshActorIdentity(actor, {
+    requireFresh: true,
+  });
+
+  if (!canExecutePickupTasks(effectiveRole)) {
+    throw new Error(
+      'Peran akun Anda saat ini tidak memiliki izin untuk memperbarui status eksekusi pickup.'
+    );
+  }
+  if (!pickup.assignedCourierId.trim()) {
+    throw new Error(
+      'Task ini belum ditugaskan ke kurir. Hubungi Dispatcher untuk penugasan terlebih dahulu.'
+    );
+  }
+  if (pickup.status === 'picked_up' || pickup.status === 'failed') {
+    throw new Error(
+      `Task ${pickup.ticketCode} sudah berstatus final (${STATUS_META[pickup.status].label}) dan tidak dapat diubah langsung.`
+    );
+  }
+
   const logId = makeSafeId('log');
   const batch = writeBatch(db);
   const pickupRef = doc(db, 'pickups', pickup.id);
+  const fsProofPattern = /^fsproof:\/\/[a-zA-Z0-9_-]+$/;
+  let affectedFields: string[] = [];
+  let hasProof = false;
 
   let pendingNotif: {
     targetUserId: string;
@@ -1612,6 +1649,7 @@ export async function updateCourierPickupStatus(
   } | null = null;
 
   if (payload.status === 'on_the_way' || payload.status === 'arrived') {
+    affectedFields = ['status', 'updatedAt'];
     batch.update(pickupRef, {
       status: payload.status,
       updatedAt: serverTimestamp(),
@@ -1631,6 +1669,7 @@ export async function updateCourierPickupStatus(
     const note = payload.areaMismatchNote.trim().slice(0, FIELD_LIMITS.areaMismatchNoteMax);
     if (note.length < 3) throw new Error('Tuliskan keterangan area yang benar.');
 
+    affectedFields = ['status', 'areaMismatchNote', 'updatedAt'];
     batch.update(pickupRef, {
       status: 'reassigned_needed',
       areaMismatchNote: note,
@@ -1657,7 +1696,18 @@ export async function updateCourierPickupStatus(
     };
   } else if (payload.status === 'picked_up') {
     const proofPhotoUrl = (payload.proofPhotoUrl || '').trim().slice(0, FIELD_LIMITS.proofPhotoUrlMax);
+    if (proofPhotoUrl && !fsProofPattern.test(proofPhotoUrl)) {
+      throw new Error('Format lampiran foto bukti tidak valid. Silakan pilih ulang foto.');
+    }
     const proofNote = (payload.proofNote || '').trim().slice(0, FIELD_LIMITS.proofNoteMax);
+    hasProof = Boolean(proofPhotoUrl);
+    affectedFields = [
+      'status',
+      ...(proofPhotoUrl ? ['proofPhotoUrl'] : []),
+      'proofNote',
+      'pickedUpAt',
+      'updatedAt',
+    ];
 
     batch.update(pickupRef, {
       status: 'picked_up',
@@ -1695,9 +1745,20 @@ export async function updateCourierPickupStatus(
     };
   } else if (payload.status === 'failed') {
     const proofPhotoUrl = (payload.proofPhotoUrl || '').trim().slice(0, FIELD_LIMITS.proofPhotoUrlMax);
+    if (proofPhotoUrl && !fsProofPattern.test(proofPhotoUrl)) {
+      throw new Error('Format lampiran foto bukti tidak valid. Silakan pilih ulang foto.');
+    }
     const failureReason = payload.failureReason.trim().slice(0, FIELD_LIMITS.failureReasonMax);
     const proofNote = (payload.proofNote || '').trim().slice(0, FIELD_LIMITS.proofNoteMax);
     if (failureReason.length < 3) throw new Error('Alasan gagal pickup minimal 3 karakter.');
+    hasProof = Boolean(proofPhotoUrl);
+    affectedFields = [
+      'status',
+      ...(proofPhotoUrl ? ['proofPhotoUrl'] : []),
+      'failureReason',
+      'proofNote',
+      'updatedAt',
+    ];
 
     batch.update(pickupRef, {
       status: 'failed',
@@ -1733,7 +1794,15 @@ export async function updateCourierPickupStatus(
   try {
     await batch.commit();
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `pickups/${pickup.id}`);
+    handleFirestoreError(err, OperationType.UPDATE, `pickups/${pickup.id}`, {
+      targetStatus: payload.status,
+      existingStatus: pickup.status,
+      actorRole: effectiveRole,
+      isSelfUid: pickup.assignedCourierId === actor.uid,
+      matchesInviteId: Boolean(actor.inviteId && pickup.assignedCourierId === actor.inviteId),
+      hasProof,
+      affectedFields,
+    });
   }
 
   if (pendingNotif) {

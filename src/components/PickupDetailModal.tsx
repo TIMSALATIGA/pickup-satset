@@ -6,6 +6,7 @@ import {
   Clock,
   Edit3,
   ExternalLink,
+  Image as ImageIcon,
   Lock,
   MapPin,
   MessageCircle,
@@ -141,6 +142,9 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
   const [submittingCourier, setSubmittingCourier] = useState(false);
   const [courierActionError, setCourierActionError] = useState('');
   const courierFormRef = useRef<HTMLFormElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadedProofRef = useRef<{ file: File; url: string; pickupId: string } | null>(null);
 
   useEffect(() => {
     if (courierAction) {
@@ -149,6 +153,24 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
       }, 60);
     }
   }, [courierAction, proofPreview, courierActionError]);
+
+  useEffect(() => {
+    return () => {
+      if (proofPreview) {
+        URL.revokeObjectURL(proofPreview);
+      }
+    };
+  }, [proofPreview]);
+
+  useEffect(() => {
+    setCourierAction(null);
+    setProofFile(null);
+    setProofPreview('');
+    setProofNote('');
+    setMismatchNote('');
+    setCourierActionError('');
+    uploadedProofRef.current = null;
+  }, [pickup.id]);
 
   useEffect(() => {
     if (correctableOptions.length > 0 && !correctableOptions.includes(targetStatus)) {
@@ -171,11 +193,18 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
     };
   }, [pickup.id]);
 
+  const clearProofPhoto = () => {
+    setProofFile(null);
+    setProofPreview('');
+    uploadedProofRef.current = null;
+    if (cameraInputRef.current) cameraInputRef.current.value = '';
+    if (galleryInputRef.current) galleryInputRef.current.value = '';
+  };
+
   const openCourierActionForm = (kind: CourierActionKind) => {
     setShowCorrectForm(false);
     setCourierAction(kind);
-    setProofFile(null);
-    setProofPreview('');
+    clearProofPhoto();
     setProofNote('');
     setFailureReason(FAILURE_REASONS[0]);
     setMismatchNote('');
@@ -185,8 +214,16 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
   const handleProofFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setCourierActionError('Pilih file gambar yang valid (JPG, PNG, atau WebP).');
+      e.target.value = '';
+      return;
+    }
+    setCourierActionError('');
+    uploadedProofRef.current = null;
     setProofFile(file);
     setProofPreview(URL.createObjectURL(file));
+    e.target.value = '';
   };
 
   const handleCourierActionSubmit = async (e: React.FormEvent) => {
@@ -208,12 +245,25 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
         }
         let uploadedUrl: string | undefined;
         if (proofFile) {
-          uploadedUrl = await uploadProofPhoto(
-            proofFile,
-            pickup.ticketCode,
-            pickup.id,
-            currentUser.uid
-          );
+          if (
+            uploadedProofRef.current &&
+            uploadedProofRef.current.file === proofFile &&
+            uploadedProofRef.current.pickupId === pickup.id
+          ) {
+            uploadedUrl = uploadedProofRef.current.url;
+          } else {
+            uploadedUrl = await uploadProofPhoto(
+              proofFile,
+              pickup.ticketCode,
+              pickup.id,
+              currentUser.uid
+            );
+            uploadedProofRef.current = {
+              file: proofFile,
+              url: uploadedUrl,
+              pickupId: pickup.id,
+            };
+          }
         }
         if (courierAction === 'picked_up') {
           await updateCourierPickupStatus(currentUser, pickup, {
@@ -233,9 +283,14 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
             failureReason,
             proofNote,
           });
-          onSuccess?.(`Laporan gagal pickup ${pickup.ticketCode} berhasil disimpan.`);
+          onSuccess?.(
+            uploadedUrl
+              ? `Laporan gagal pickup ${pickup.ticketCode} dengan foto bukti berhasil disimpan.`
+              : `Laporan gagal pickup ${pickup.ticketCode} berhasil disimpan.`
+          );
         }
       }
+      clearProofPhoto();
       setCourierAction(null);
     } catch (err) {
       setCourierActionError(
@@ -485,29 +540,79 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
                         ? 'Foto Bukti Barang Paket (Opsional)'
                         : 'Foto Bukti Lokasi / Kendala (Opsional)'}
                     </label>
-                    <label className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white p-4 cursor-pointer hover:bg-slate-50 transition-colors min-h-[120px]">
-                      {proofPreview ? (
+                    <input
+                      ref={cameraInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={handleProofFileChange}
+                      className="hidden"
+                    />
+                    <input
+                      ref={galleryInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleProofFileChange}
+                      className="hidden"
+                    />
+                    {proofPreview ? (
+                      <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5">
                         <img
                           src={proofPreview}
                           alt="Preview Bukti"
-                          className="max-h-48 rounded-lg object-contain"
+                          className="max-h-48 w-full rounded-lg object-contain bg-slate-50"
                         />
-                      ) : (
-                        <div className="text-center">
-                          <Camera className="w-7 h-7 text-[#0F3D4C] mx-auto mb-1.5" />
-                          <span className="text-xs font-semibold text-slate-700">
-                            Ketuk untuk Ambil Foto / Pilih Galeri
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <span className="text-[11px] text-slate-500 truncate max-w-[180px]">
+                            {proofFile?.name || 'Foto terlampir'}
                           </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => galleryInputRef.current?.click()}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                            >
+                              <ImageIcon className="w-3.5 h-3.5" />
+                              Ganti
+                            </button>
+                            <button
+                              type="button"
+                              onClick={clearProofPhoto}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-semibold text-[#C83232] hover:bg-red-100"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Hapus Foto
+                            </button>
+                          </div>
                         </div>
-                      )}
-                      <input
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        onChange={handleProofFileChange}
-                        className="hidden"
-                      />
-                    </label>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => cameraInputRef.current?.click()}
+                          className="min-h-[88px] flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-slate-300 bg-white p-3 text-center hover:border-[#0F3D4C]/50 hover:bg-slate-50 transition-colors"
+                        >
+                          <Camera className="w-6 h-6 text-[#0F3D4C]" />
+                          <span className="text-xs font-semibold text-slate-700">
+                            Ambil Foto
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => galleryInputRef.current?.click()}
+                          className="min-h-[88px] flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-slate-300 bg-white p-3 text-center hover:border-[#0F3D4C]/50 hover:bg-slate-50 transition-colors"
+                        >
+                          <ImageIcon className="w-6 h-6 text-[#0F3D4C]" />
+                          <span className="text-xs font-semibold text-slate-700">
+                            Pilih Galeri
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                    <p className="mt-1.5 text-[11px] text-slate-500">
+                      Opsional — laporan tetap bisa dikirim tanpa foto bukti.
+                    </p>
                   </div>
 
                   <div>
@@ -578,8 +683,8 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
               </div>
               <p className="text-[11px] text-amber-900 leading-relaxed">
                 Status <strong>Selesai Pickup</strong> hanya dapat divalidasi oleh kurir yang
-                ditugaskan dengan foto bukti. Koreksi admin akan mencatat identitas pelaku, waktu,
-                status awal & akhir, dan alasan secara permanen.
+                ditugaskan (foto bukti opsional). Koreksi admin akan mencatat identitas pelaku,
+                waktu, status awal & akhir, dan alasan secara permanen.
               </p>
 
               <div>

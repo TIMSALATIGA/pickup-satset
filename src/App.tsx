@@ -327,7 +327,7 @@ export default function App() {
             snap.docs.forEach((d) => {
               const data = d.data();
               const linkedUid = data?.linkedUid;
-              if (!linkedUid || linkedUid === uid) {
+              if (linkedUid === uid || (!linkedUid && data?.isActive === true)) {
                 matchedIds.push(d.id);
                 if (!linkedUid && data?.isActive === true) {
                   void updateDoc(doc(db, 'staff_accounts', d.id), {
@@ -505,7 +505,10 @@ export default function App() {
       .filter(
         (s) =>
           s.linkedUid === profile.uid ||
-          (!s.linkedUid && normalizedEmail && s.email.trim().toLowerCase() === normalizedEmail)
+          (!s.linkedUid &&
+            s.isActive &&
+            normalizedEmail &&
+            s.email.trim().toLowerCase() === normalizedEmail)
       )
       .map((s) => s.id);
     return Array.from(

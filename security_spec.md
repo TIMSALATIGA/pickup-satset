@@ -6,7 +6,7 @@
 3. **Strict Assigned-Courier Pickup Completion (`picked_up`)**:
    - **ONLY** an active `kurir`, `driver`, or `admin` (when doubling as pickup officer) **explicitly assigned** to that pickup (`assignedCourierId == request.auth.uid` or verified `inviteId`) may set `status: 'picked_up'`.
    - `cs`, `atasan`, and `superadmin` are **strictly blocked** from setting `status: 'picked_up'` via any direct update or correction path, and `admin` cannot set `picked_up` on pickups assigned to another courier or via `status_corrected`.
-   - Transitioning to `picked_up` or `failed` requires a verified `fsproof://{proofId}` referencing an existing `/pickup_proofs/{proofId}` document whose `pickupId` matches the pickup document and `uploadedById == request.auth.uid`, plus `pickedUpAt == request.time` (for `picked_up`).
+   - Transitioning to `picked_up` requires `pickedUpAt == request.time`, and transitioning to `failed` requires `failureReason` (>= 3 chars). `proofPhotoUrl` is **optional** for both `picked_up` and `failed`; whenever provided, it must be a verified `fsproof://{proofId}` referencing an existing `/pickup_proofs/{proofId}` document whose `pickupId` matches the pickup document and `uploadedById == request.auth.uid`.
 4. **Auditable Special Status Correction**:
    - Operational status corrections are restricted to `admin` and `superadmin`, cannot target `picked_up`, and must atomically write a `logs/{lastCorrectionId}` entry (`action: 'status_corrected'`) enforced via `getAfter()` containing `actorId`, `actorRole`, `fromStatus`, `toStatus`, `reason`, and `timestamp == request.time`.
 5. **No Operational Deletions & Append-Only Audit Logs**:
@@ -25,7 +25,7 @@
 4. **Atasan (Branch Head) Completes Pickup**: `update /pickups/p1` by `atasan` setting `status: 'picked_up'` -> **PERMISSION_DENIED**.
 5. **Admin Completes Unassigned/Other Courier's Pickup or Uses Correction**: `update /pickups/p1` (assigned to `kurir_1`) by `admin` setting `status: 'picked_up'` directly or via correction path -> **PERMISSION_DENIED**.
 6. **Superadmin Completes Pickup**: `update /pickups/p1` by `superadmin` setting `status: 'picked_up'` -> **PERMISSION_DENIED**.
-7. **Assigned Courier Completes Pickup Without Proof Photo**: `update /pickups/p1` by assigned `kurir` with missing/non-existent/mismatched `proofPhotoUrl` -> **PERMISSION_DENIED**.
+7. **Assigned Courier Completes/Fails Pickup Without Photo vs Invalid Proof Photo**: `update /pickups/p1` by assigned `kurir` omitting `proofPhotoUrl` -> **ALLOWED**; with empty, non-existent, or mismatched `proofPhotoUrl` -> **PERMISSION_DENIED**.
 8. **Courier Modifies Another Courier's Pickup**: `update /pickups/p_other` by `kurir` -> **PERMISSION_DENIED**.
 9. **Regular User Elevates Own Role**: `update /users/{uid}` changing `role: 'superadmin'` -> **PERMISSION_DENIED**.
 10. **Invalid Notification Target**: `kurir` creating notification targeting another courier UID or fake UID -> **PERMISSION_DENIED**.
