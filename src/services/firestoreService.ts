@@ -15,7 +15,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { OperationType, db, handleFirestoreError } from '../firebase';
+import { OperationType, auth, db, handleFirestoreError } from '../firebase';
 import {
   BOOTSTRAPPED_SUPERADMIN_EMAIL,
   COMPLAINT_STATUS_META,
@@ -1603,6 +1603,134 @@ export async function assignPickupsBatch(
   return committedItems.length;
 }
 
+async function diagnosePickupUpdateDenial(params: {
+  actor: UserProfile;
+  effectiveRole: UserRole;
+  pickup: PickupRequest;
+  targetStatus: string;
+  proofPhotoUrl?: string;
+  failureReason?: string;
+  stage: 'UPD' | 'LOG';
+}): Promise<string> {
+  const parts: string[] = [
+    `S:${params.stage}`,
+    `R:${params.effectiveRole}`,
+    `T:${params.targetStatus}`,
+    `P:${params.proofPhotoUrl ? '1' : '0'}`,
+  ];
+
+  const fbUser = auth.currentUser;
+  parts.push(`V:${fbUser?.emailVerified ? '1' : '0'}`);
+  if (!fbUser || fbUser.uid !== params.actor.uid) {
+    parts.push('UID-MISMATCH');
+  }
+
+  try {
+    const rawSnap = await getDoc(doc(db, 'pickups', params.pickup.id));
+    if (!rawSnap.exists()) {
+      parts.push('DOC:MISSING');
+    } else {
+      const d = rawSnap.data() as Record<string, unknown>;
+      parts.push(`ST:${String(d.status || '?')}`);
+      const allowedKeys = new Set([
+        'ticketCode', 'customerName', 'customerPhone', 'address', 'district',
+        'lat', 'lng', 'packageCount', 'estimatedWeightKg', 'notes', 'rawWhatsappText',
+        'status', 'assignedCourierId', 'assignedCourierName', 'createdById', 'createdByName',
+        'inputOperatorName', 'inputOperatorUid',
+        'proofPhotoUrl', 'proofNote', 'failureReason', 'areaMismatchNote',
+        'reassignmentCount', 'dateKey', 'lastCorrectionId', 'assignedAt', 'pickedUpAt', 'createdAt', 'updatedAt',
+      ]);
+      const extraKeys = Object.keys(d).filter((k) => !allowedKeys.has(k));
+      if (extraKeys.length > 0) parts.push(`EX:${extraKeys.slice(0, 3).join(',')}`);
+
+      const requiredKeys = [
+        'ticketCode', 'customerName', 'customerPhone', 'address',
+        'lat', 'lng', 'packageCount', 'estimatedWeightKg', 'status',
+        'assignedCourierId', 'assignedCourierName', 'createdById', 'createdByName',
+        'reassignmentCount', 'dateKey', 'createdAt', 'updatedAt',
+      ];
+      const missingKeys = requiredKeys.filter((k) => !(k in d) || d[k] === undefined);
+      if (missingKeys.length > 0) parts.push(`MS:${missingKeys.slice(0, 3).join(',')}`);
+
+      const bad: string[] = [];
+      const idRe = /^[a-zA-Z0-9_-]{1,128}$/;
+      if (typeof d.ticketCode !== 'string' || !/^SLG-[0-9]{8}-[0-9]{3,4}$/.test(d.ticketCode)) bad.push('ticket');
+      if (typeof d.customerName !== 'string' || d.customerName.length < 2 || d.customerName.length > 100) bad.push('name');
+      if (typeof d.customerPhone !== 'string' || !/^[0-9+\-\s]{8,24}$/.test(d.customerPhone)) bad.push('phone');
+      if (typeof d.address !== 'string' || d.address.length < 5 || d.address.length > 300) bad.push('addr');
+      if (d.district !== undefined && !['Sidorejo', 'Sidomukti', 'Argomulyo', 'Tingkir'].includes(String(d.district))) bad.push('dist');
+      if (typeof d.lat !== 'number' || d.lat < -90 || d.lat > 90) bad.push('lat');
+      if (typeof d.lng !== 'number' || d.lng < -180 || d.lng > 180) bad.push('lng');
+      if (typeof d.packageCount !== 'number' || d.packageCount < 1 || d.packageCount > 9999) bad.push('pkg');
+      if (typeof d.estimatedWeightKg !== 'number' || d.estimatedWeightKg < 0 || d.estimatedWeightKg > 50000) bad.push('wt');
+      if (d.notes !== undefined && (typeof d.notes !== 'string' || d.notes.length > 400)) bad.push('notes');
+      if (d.rawWhatsappText !== undefined && (typeof d.rawWhatsappText !== 'string' || d.rawWhatsappText.length > 1200)) bad.push('wa');
+      if (typeof d.createdById !== 'string' || !idRe.test(d.createdById)) bad.push('cby');
+      if (d.inputOperatorUid !== undefined && (typeof d.inputOperatorUid !== 'string' || !idRe.test(d.inputOperatorUid))) bad.push('opuid');
+      if (typeof d.dateKey !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(d.dateKey)) bad.push('date');
+      if (typeof d.reassignmentCount !== 'number' || d.reassignmentCount < 0 || d.reassignmentCount > 100) bad.push('rc');
+      if (d.lastCorrectionId !== undefined && (typeof d.lastCorrectionId !== 'string' || !idRe.test(d.lastCorrectionId))) bad.push('lcid');
+      if (d.assignedAt !== undefined && !(d.assignedAt instanceof Timestamp)) bad.push('aat');
+      if (d.pickedUpAt !== undefined && !(d.pickedUpAt instanceof Timestamp)) bad.push('pat');
+      if (!(d.createdAt instanceof Timestamp)) bad.push('cat');
+      if (!(d.updatedAt instanceof Timestamp)) bad.push('uat');
+      if (d.proofPhotoUrl !== undefined && (typeof d.proofPhotoUrl !== 'string' || d.proofPhotoUrl.length > 500)) bad.push('pUrl');
+      if (d.proofNote !== undefined && (typeof d.proofNote !== 'string' || d.proofNote.length > 400)) bad.push('pNote');
+      if (d.failureReason !== undefined && (typeof d.failureReason !== 'string' || d.failureReason.length > 200)) bad.push('fRsn');
+      if (d.areaMismatchNote !== undefined && (typeof d.areaMismatchNote !== 'string' || d.areaMismatchNote.length > 200)) bad.push('aNote');
+      if (bad.length > 0) parts.push(`BAD:${bad.join(',')}`);
+
+      const assignedId = String(d.assignedCourierId || '');
+      if (assignedId === params.actor.uid) {
+        parts.push('L:UID');
+      } else if (params.actor.inviteId && assignedId === params.actor.inviteId) {
+        parts.push('L:INV');
+      } else if (idRe.test(assignedId)) {
+        try {
+          const staffSnap = await getDoc(doc(db, 'staff_accounts', assignedId));
+          if (!staffSnap.exists()) {
+            parts.push('L:NO-STF');
+          } else {
+            const sd = staffSnap.data() as Record<string, unknown>;
+            const linked = String(sd.linkedUid || '');
+            const active = sd.isActive === true;
+            const emMatch =
+              typeof sd.email === 'string' &&
+              typeof fbUser?.email === 'string' &&
+              sd.email.trim().toLowerCase() === fbUser.email.trim().toLowerCase();
+            parts.push(`L:STF(${active ? 'A' : 'I'}/${linked === params.actor.uid ? 'ME' : linked ? 'OTH' : 'UNL'}/${emMatch ? 'EM' : 'NO'})`);
+          }
+        } catch {
+          parts.push('L:STF-ERR');
+        }
+      } else {
+        parts.push('L:BAD-ID');
+      }
+    }
+  } catch {
+    parts.push('DOC:ERR');
+  }
+
+  if (params.proofPhotoUrl && params.proofPhotoUrl.startsWith('fsproof://')) {
+    const pid = params.proofPhotoUrl.slice('fsproof://'.length);
+    try {
+      const pSnap = await getDoc(doc(db, 'pickup_proofs', pid));
+      if (!pSnap.exists()) {
+        parts.push('PF:MISS');
+      } else {
+        const pd = pSnap.data() as Record<string, unknown>;
+        const pm = pd.pickupId === params.pickup.id ? '1' : '0';
+        const um = pd.uploadedById === params.actor.uid ? '1' : '0';
+        parts.push(`PF:${pm}/${um}`);
+      }
+    } catch {
+      parts.push('PF:ERR');
+    }
+  }
+
+  return parts.join(' ');
+}
+
 export async function updateCourierPickupStatus(
   actor: UserProfile,
   pickup: PickupRequest,
@@ -1633,11 +1761,16 @@ export async function updateCourierPickupStatus(
   }
 
   const logId = makeSafeId('log');
-  const batch = writeBatch(db);
   const pickupRef = doc(db, 'pickups', pickup.id);
+  const logRef = doc(db, 'pickups', pickup.id, 'logs', logId);
   const fsProofPattern = /^fsproof:\/\/[a-zA-Z0-9_-]+$/;
   let affectedFields: string[] = [];
   let hasProof = false;
+  let validatedProofUrl: string | undefined;
+  let validatedFailureReason: string | undefined;
+
+  let pickupPatch: Record<string, unknown> = {};
+  let logPayload: Record<string, unknown> = {};
 
   let pendingNotif: {
     targetUserId: string;
@@ -1650,11 +1783,11 @@ export async function updateCourierPickupStatus(
 
   if (payload.status === 'on_the_way' || payload.status === 'arrived') {
     affectedFields = ['status', 'updatedAt'];
-    batch.update(pickupRef, {
+    pickupPatch = {
       status: payload.status,
       updatedAt: serverTimestamp(),
-    });
-    batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
+    };
+    logPayload = {
       action: 'status_changed' as PickupLogAction,
       actorId: actor.uid,
       actorName: safeActorName,
@@ -1664,25 +1797,25 @@ export async function updateCourierPickupStatus(
           ? 'Kurir sedang dalam perjalanan menuju lokasi pickup.'
           : 'Kurir telah tiba di lokasi penjemputan.',
       timestamp: serverTimestamp(),
-    });
+    };
   } else if (payload.status === 'reassigned_needed') {
     const note = payload.areaMismatchNote.trim().slice(0, FIELD_LIMITS.areaMismatchNoteMax);
     if (note.length < 3) throw new Error('Tuliskan keterangan area yang benar.');
 
     affectedFields = ['status', 'areaMismatchNote', 'updatedAt'];
-    batch.update(pickupRef, {
+    pickupPatch = {
       status: 'reassigned_needed',
       areaMismatchNote: note,
       updatedAt: serverTimestamp(),
-    });
-    batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
+    };
+    logPayload = {
       action: 'area_mismatch' as PickupLogAction,
       actorId: actor.uid,
       actorName: safeActorName,
       actorRole: effectiveRole,
       note: `Kurir melaporkan bukan areanya: ${note}`.slice(0, FIELD_LIMITS.notesMax),
       timestamp: serverTimestamp(),
-    });
+    };
     pendingNotif = {
       targetUserId: 'role:cs_admin',
       title: `Butuh Alih Area · ${pickup.ticketCode}`.slice(0, 120),
@@ -1700,6 +1833,7 @@ export async function updateCourierPickupStatus(
       throw new Error('Format lampiran foto bukti tidak valid. Silakan pilih ulang foto.');
     }
     const proofNote = (payload.proofNote || '').trim().slice(0, FIELD_LIMITS.proofNoteMax);
+    validatedProofUrl = proofPhotoUrl || undefined;
     hasProof = Boolean(proofPhotoUrl);
     affectedFields = [
       'status',
@@ -1709,13 +1843,13 @@ export async function updateCourierPickupStatus(
       'updatedAt',
     ];
 
-    batch.update(pickupRef, {
+    pickupPatch = {
       status: 'picked_up',
       ...(proofPhotoUrl ? { proofPhotoUrl } : {}),
       proofNote,
       pickedUpAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
     const completedNote = proofPhotoUrl
       ? proofNote
         ? `Pickup selesai dengan foto bukti. Catatan: ${proofNote}`
@@ -1724,14 +1858,14 @@ export async function updateCourierPickupStatus(
         ? `Pickup selesai (tanpa foto bukti). Catatan: ${proofNote}`
         : 'Pickup selesai oleh kurir yang ditugaskan.';
 
-    batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
+    logPayload = {
       action: 'completed' as PickupLogAction,
       actorId: actor.uid,
       actorName: safeActorName,
       actorRole: effectiveRole,
       note: completedNote.slice(0, FIELD_LIMITS.notesMax),
       timestamp: serverTimestamp(),
-    });
+    };
     pendingNotif = {
       targetUserId: 'role:cs_admin',
       title: `Pickup Selesai · ${pickup.ticketCode}`.slice(0, 120),
@@ -1751,6 +1885,8 @@ export async function updateCourierPickupStatus(
     const failureReason = payload.failureReason.trim().slice(0, FIELD_LIMITS.failureReasonMax);
     const proofNote = (payload.proofNote || '').trim().slice(0, FIELD_LIMITS.proofNoteMax);
     if (failureReason.length < 3) throw new Error('Alasan gagal pickup minimal 3 karakter.');
+    validatedProofUrl = proofPhotoUrl || undefined;
+    validatedFailureReason = failureReason;
     hasProof = Boolean(proofPhotoUrl);
     affectedFields = [
       'status',
@@ -1760,27 +1896,27 @@ export async function updateCourierPickupStatus(
       'updatedAt',
     ];
 
-    batch.update(pickupRef, {
+    pickupPatch = {
       status: 'failed',
       ...(proofPhotoUrl ? { proofPhotoUrl } : {}),
       failureReason,
       proofNote,
       updatedAt: serverTimestamp(),
-    });
+    };
     const failedNote = (
       proofNote ? `Gagal pickup (${failureReason}). ${proofNote}` : `Gagal pickup (${failureReason}).`
     )
       .trim()
       .slice(0, FIELD_LIMITS.notesMax);
 
-    batch.set(doc(db, 'pickups', pickup.id, 'logs', logId), {
+    logPayload = {
       action: 'failed' as PickupLogAction,
       actorId: actor.uid,
       actorName: safeActorName,
       actorRole: effectiveRole,
       note: failedNote,
       timestamp: serverTimestamp(),
-    });
+    };
     pendingNotif = {
       targetUserId: 'role:cs_admin',
       title: `Gagal Pickup · ${pickup.ticketCode}`.slice(0, 120),
@@ -1791,19 +1927,49 @@ export async function updateCourierPickupStatus(
     };
   }
 
+  // Write pickup update separately from the audit log so each Firestore rule
+  // evaluation stays minimal and any denial pinpoints the exact collection/step.
   try {
-    await batch.commit();
+    await updateDoc(pickupRef, pickupPatch);
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `pickups/${pickup.id}`, {
+    const diag = await diagnosePickupUpdateDenial({
+      actor,
+      effectiveRole,
+      pickup,
       targetStatus: payload.status,
-      existingStatus: pickup.status,
-      actorRole: effectiveRole,
-      isSelfUid: pickup.assignedCourierId === actor.uid,
-      matchesInviteId: Boolean(actor.inviteId && pickup.assignedCourierId === actor.inviteId),
-      hasProof,
-      affectedFields,
-    });
+      proofPhotoUrl: validatedProofUrl,
+      failureReason: validatedFailureReason,
+      stage: 'UPD',
+    }).catch(() => `S:UPD R:${effectiveRole}`);
+
+    try {
+      handleFirestoreError(err, OperationType.UPDATE, `pickups/${pickup.id}`, {
+        targetStatus: payload.status,
+        existingStatus: pickup.status,
+        actorRole: effectiveRole,
+        isSelfUid: pickup.assignedCourierId === actor.uid,
+        matchesInviteId: Boolean(actor.inviteId && pickup.assignedCourierId === actor.inviteId),
+        hasProof,
+        affectedFields,
+        diag,
+      });
+    } catch (friendlyErr) {
+      const baseMsg =
+        friendlyErr instanceof Error
+          ? friendlyErr.message
+          : 'Akses data ditolak oleh aturan keamanan sistem (pembaruan status pickup).';
+      throw new Error(`${baseMsg} [${diag}]`);
+    }
   }
+
+  await setDoc(logRef, logPayload).catch((err) => {
+    console.error('Pickup log write failed after status update:', {
+      pickupId: pickup.id,
+      logId,
+      code: (err as { code?: string })?.code || 'unknown',
+      message: err instanceof Error ? err.message : String(err),
+    });
+  });
 
   if (pendingNotif) {
     await setDoc(doc(db, 'notifications', makeSafeId('ntf')), {
