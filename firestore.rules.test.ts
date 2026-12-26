@@ -1547,5 +1547,120 @@ test('34. Retur batches immutable & sellers/reasons cannot be deleted even by ad
   }
 });
 
+test('35. saved_customers ignoredDuplicateIds validates every list element (0..49) and max length 50', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = tsNow();
+    await db.collection('saved_customers').doc('cust_dup_guard').set({
+      customerName: 'Toko Guard Duplikat',
+      customerPhone: '081226005555',
+      address: 'Jl. Diponegoro No. 100, Salatiga',
+      lat: -7.3264,
+      lng: 110.4996,
+      usageCount: 1,
+      createdById: 'cs_1',
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const superDb = authedDb('super_1', 'jnesala3@gmail.com');
+  const atasanDb = authedDb('atasan_1', 'atasan.salatiga@gmail.com');
+  const csDb = authedDb('cs_1', 'cs.pagi@dispatcher.jnesalatiga.local', true);
+  const docRef = superDb.collection('saved_customers').doc('cust_dup_guard');
+
+  // Empty list -> ALLOWED
+  await assertSucceeds(
+    docRef.update({
+      ignoredDuplicateIds: [],
+      lastUsedById: 'super_1',
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Full 50 valid IDs (indices 0..49) -> ALLOWED
+  const valid50 = Array.from({ length: 50 }, (_, i) => `cust_valid_${i}`);
+  await assertSucceeds(
+    docRef.update({
+      ignoredDuplicateIds: valid50,
+      lastUsedById: 'super_1',
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Non-string at index 1 -> DENIED
+  await assertFails(
+    docRef.update({
+      ignoredDuplicateIds: ['cust_ok_0', 12345],
+      lastUsedById: 'super_1',
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Non-string at index 49 (last allowed slot) -> DENIED
+  const badTypeAt49: unknown[] = Array.from({ length: 49 }, (_, i) => `cust_ok_${i}`);
+  badTypeAt49.push(999);
+  await assertFails(
+    docRef.update({
+      ignoredDuplicateIds: badTypeAt49,
+      lastUsedById: 'super_1',
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Empty string at index 2 -> DENIED
+  await assertFails(
+    docRef.update({
+      ignoredDuplicateIds: ['cust_ok_0', 'cust_ok_1', ''],
+      lastUsedById: 'super_1',
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Oversized string (> 128 chars) at index 3 -> DENIED
+  await assertFails(
+    docRef.update({
+      ignoredDuplicateIds: ['cust_ok_0', 'cust_ok_1', 'cust_ok_2', 'a'.repeat(129)],
+      lastUsedById: 'super_1',
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Invalid character at index 1 -> DENIED
+  await assertFails(
+    docRef.update({
+      ignoredDuplicateIds: ['cust_ok_0', 'bad/id with space'],
+      lastUsedById: 'super_1',
+      updatedAt: serverTs(),
+    })
+  );
+
+  // More than 50 elements (51 valid IDs) -> DENIED
+  const tooMany51 = Array.from({ length: 51 }, (_, i) => `cust_valid_${i}`);
+  await assertFails(
+    docRef.update({
+      ignoredDuplicateIds: tooMany51,
+      lastUsedById: 'super_1',
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Non-superadmin (atasan / cs) cannot update ignoredDuplicateIds -> DENIED
+  await assertFails(
+    atasanDb.collection('saved_customers').doc('cust_dup_guard').update({
+      ignoredDuplicateIds: ['cust_other_1'],
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    csDb.collection('saved_customers').doc('cust_dup_guard').update({
+      ignoredDuplicateIds: ['cust_other_1'],
+      lastUsedById: 'cs_1',
+      updatedAt: serverTs(),
+    })
+  );
+});
+
 assert.ok(true);
+
 

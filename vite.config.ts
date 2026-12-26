@@ -20,7 +20,7 @@ export default defineConfig(() => {
           short_name: 'Command Center',
           description:
             'Monitoring pickup request real-time, pelacakan GPS kurir, dan bukti penjemputan JNE Express Salatiga.',
-          theme_color: '#0B2265',
+          theme_color: '#0F3D4C',
           background_color: '#F8FAFC',
           display: 'standalone',
           start_url: '/',
@@ -49,10 +49,57 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: [
+            'assets/aistudio/**',
+            'src/assets/**',
+            'assets/AdminMonitorWorkspace-*.js',
+            'assets/AtasanDashboard-*.js',
+            'assets/CSWorkspace-*.js',
+            'assets/ComplaintsWorkspace-*.js',
+            'assets/CustomerDirectoryWorkspace-*.js',
+            'assets/EditPickupModal-*.js',
+            'assets/LiveSalatigaMap-*.js',
+            'assets/LiveSalatigaMap-*.css',
+            'assets/PaginationBar-*.js',
+            'assets/PickupListWorkspace-*.js',
+            'assets/ReturWorkspace-*.js',
+            'assets/SuperadminWorkspace-*.js',
+            'assets/browser-*.js',
+            'assets/excelExport-*.js',
+            'assets/useDebouncedValue-*.js',
+          ],
+          runtimeCaching: [
+            {
+              urlPattern: ({url}) =>
+                url.pathname.startsWith('/assets/') &&
+                !url.pathname.startsWith('/assets/aistudio/') &&
+                (url.pathname.endsWith('.js') || url.pathname.endsWith('.css')),
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'lazy-workspace-chunks',
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 30 * 24 * 60 * 60,
+                },
+              },
+            },
+            {
+              urlPattern: ({url}) =>
+                url.pathname === '/assets/aistudio/jne-salatiga-transparent_af4b1533.png',
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'app-logo-asset',
+                expiration: {
+                  maxEntries: 4,
+                  maxAgeSeconds: 90 * 24 * 60 * 60,
+                },
+              },
+            },
+          ],
           navigateFallbackDenylist: [/^\/api\//],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),
@@ -72,6 +119,36 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-react',
+                test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-firebase-firestore',
+                test: /node_modules[\\/](@firebase[\\/](firestore|webchannel-wrapper)|re2js|idb)[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-firebase-auth',
+                test: /node_modules[\\/]@firebase[\\/]auth[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-firebase-core',
+                test: /node_modules[\\/](firebase|@firebase)[\\/]/,
+                priority: 20,
+              },
+            ],
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),

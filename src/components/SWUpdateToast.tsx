@@ -1,23 +1,42 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 
 export const SWUpdateToast: React.FC = () => {
+  const intervalIdRef = useRef<number | null>(null);
+  const visibilityHandlerRef = useRef<(() => void) | null>(null);
+
+  const cleanupListeners = () => {
+    if (visibilityHandlerRef.current) {
+      document.removeEventListener('visibilitychange', visibilityHandlerRef.current);
+      visibilityHandlerRef.current = null;
+    }
+    if (intervalIdRef.current !== null) {
+      window.clearInterval(intervalIdRef.current);
+      intervalIdRef.current = null;
+    }
+  };
+
+  useEffect(() => cleanupListeners, []);
+
   const {
     needRefresh: [needRefresh, setNeedRefresh],
     updateServiceWorker,
   } = useRegisterSW({
     onRegisteredSW(_swUrl, registration) {
       if (!registration) return;
+      cleanupListeners();
       const checkUpdate = () => {
         void registration.update().catch(() => undefined);
       };
-      document.addEventListener('visibilitychange', () => {
+      const onVisibilityChange = () => {
         if (document.visibilityState === 'visible') {
           checkUpdate();
         }
-      });
-      window.setInterval(checkUpdate, 60 * 60 * 1000);
+      };
+      visibilityHandlerRef.current = onVisibilityChange;
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      intervalIdRef.current = window.setInterval(checkUpdate, 60 * 60 * 1000);
     },
   });
 

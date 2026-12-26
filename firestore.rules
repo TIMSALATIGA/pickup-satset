@@ -11,6 +11,33 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidIdAt(list, idx) {
+      return list.size() <= idx || isValidId(list[idx]);
+    }
+
+    function isValidIdChunk10(list, start) {
+      return isValidIdAt(list, start)
+        && isValidIdAt(list, start + 1)
+        && isValidIdAt(list, start + 2)
+        && isValidIdAt(list, start + 3)
+        && isValidIdAt(list, start + 4)
+        && isValidIdAt(list, start + 5)
+        && isValidIdAt(list, start + 6)
+        && isValidIdAt(list, start + 7)
+        && isValidIdAt(list, start + 8)
+        && isValidIdAt(list, start + 9);
+    }
+
+    function isValidIdList50(list) {
+      return list is list
+        && list.size() <= 50
+        && isValidIdChunk10(list, 0)
+        && isValidIdChunk10(list, 10)
+        && isValidIdChunk10(list, 20)
+        && isValidIdChunk10(list, 30)
+        && isValidIdChunk10(list, 40);
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -346,11 +373,7 @@ service cloud.firestore {
         && (!data.keys().hasAny(['lastPickupAt']) || data.lastPickupAt is timestamp)
         && data.createdById is string && isValidId(data.createdById)
         && (!data.keys().hasAny(['lastUsedById']) || isValidId(data.lastUsedById))
-        && (!data.keys().hasAny(['ignoredDuplicateIds']) || (
-          data.ignoredDuplicateIds is list
-          && data.ignoredDuplicateIds.size() <= 50
-          && (data.ignoredDuplicateIds.size() == 0 || isValidId(data.ignoredDuplicateIds[0]))
-        ))
+        && (!data.keys().hasAny(['ignoredDuplicateIds']) || isValidIdList50(data.ignoredDuplicateIds))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

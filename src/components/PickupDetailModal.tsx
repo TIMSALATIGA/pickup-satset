@@ -82,6 +82,7 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
   const [logs, setLogs] = useState<PickupLog[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(true);
   const [deletingPickup, setDeletingPickup] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [copiedTask, setCopiedTask] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
@@ -332,19 +333,22 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
     }
   };
 
-  const handleDeletePickup = async () => {
+  const handleRequestDeletePickup = () => {
     if (!currentUser || currentUser.role !== 'superadmin' || deletingPickup) return;
-    const confirmed = window.confirm(
-      `Hapus task pickup ${pickup.ticketCode} atas nama ${pickup.customerName}? Tindakan ini tidak dapat dibatalkan.`
-    );
-    if (!confirmed) return;
+    setDeleteError('');
+    setShowDeleteConfirm(true);
+  };
 
+  const handleConfirmDeletePickup = async () => {
+    if (!currentUser || currentUser.role !== 'superadmin' || deletingPickup) return;
     setDeletingPickup(true);
     setDeleteError('');
     try {
       await deletePickupTask(currentUser, pickup.id);
+      setShowDeleteConfirm(false);
       onSuccess?.(`Task pickup ${pickup.ticketCode} berhasil dihapus.`);
     } catch (err) {
+      setShowDeleteConfirm(false);
       setDeleteError(err instanceof Error ? err.message : 'Gagal menghapus task pickup.');
     } finally {
       setDeletingPickup(false);
@@ -885,7 +889,7 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
               {currentUser?.role === 'superadmin' && (
                 <button
                   type="button"
-                  onClick={handleDeletePickup}
+                  onClick={handleRequestDeletePickup}
                   disabled={deletingPickup}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
                 >
@@ -945,6 +949,67 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
           </div>
         </div>
       </div>
+
+      {showDeleteConfirm && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="confirm-delete-pickup-title"
+          aria-describedby="confirm-delete-pickup-desc"
+          onClick={() => {
+            if (!deletingPickup) setShowDeleteConfirm(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-700">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h3
+                  id="confirm-delete-pickup-title"
+                  className="text-base font-bold text-slate-900"
+                >
+                  Hapus Task Pickup?
+                </h3>
+                <p
+                  id="confirm-delete-pickup-desc"
+                  className="text-sm text-slate-600 leading-relaxed"
+                >
+                  Hapus task pickup{' '}
+                  <strong className="font-mono text-slate-900">{pickup.ticketCode}</strong> atas
+                  nama <strong className="text-slate-900">{pickup.customerName}</strong>? Tindakan
+                  ini tidak dapat dibatalkan.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(false)}
+                disabled={deletingPickup}
+                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeletePickup}
+                disabled={deletingPickup}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {deletingPickup ? 'Menghapus...' : 'Ya, Hapus Task'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
