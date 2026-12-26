@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Check,
   ChevronDown,
+  Copy,
   Inbox,
   Plus,
   Search,
@@ -24,6 +25,11 @@ import {
   canExecutePickupTasks,
   formatInputOperatorLabel,
 } from '../types';
+import {
+  copyTextToClipboard,
+  formatCourierBatchCopyText,
+  formatPickupCopyText,
+} from '../utils/pickupCopy';
 
 interface PickupListWorkspaceProps {
   currentUser: UserProfile;
@@ -58,6 +64,8 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
   const [rightSearchInput, setRightSearchInput] = useState('');
   const [rightSearchApplied, setRightSearchApplied] = useState('');
   const [rightScope, setRightScope] = useState<'active' | 'all'>('active');
+  const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
+  const [copiedBatch, setCopiedBatch] = useState(false);
 
   const [assigningId, setAssigningId] = useState<string | null>(null);
   const [returningId, setReturningId] = useState<string | null>(null);
@@ -273,6 +281,30 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
       .map((p) => p.id);
     setSelectedIds(new Set(ids));
     setActionsOpen(false);
+  };
+
+  const handleCopySingle = async (pickup: PickupRequest) => {
+    const ok = await copyTextToClipboard(formatPickupCopyText(pickup));
+    if (!ok) return;
+    setCopiedTaskId(pickup.id);
+    window.setTimeout(() => {
+      setCopiedTaskId((prev) => (prev === pickup.id ? null : prev));
+    }, 2000);
+  };
+
+  const handleCopyCourierBatch = async () => {
+    if (!selectedCourier || courierTasks.length === 0) return;
+    const dateLabel = showAllDates
+      ? 'Semua Tanggal'
+      : dateFrom === dateTo
+        ? dateFrom
+        : `${dateFrom} s/d ${dateTo}`;
+    const ok = await copyTextToClipboard(
+      formatCourierBatchCopyText(selectedCourier.displayName, courierTasks, dateLabel)
+    );
+    if (!ok) return;
+    setCopiedBatch(true);
+    window.setTimeout(() => setCopiedBatch(false), 2000);
   };
 
   return (
@@ -556,40 +588,60 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
                         </div>
                       </button>
 
-                      {isInBucket && (
+                      <div className="shrink-0 flex flex-wrap items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          disabled={assigningId === p.id || alreadySameCourier}
-                          onClick={() => handleAssignSingle(p)}
-                          className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
-                            alreadySameCourier
-                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 cursor-default'
-                              : selectedCourier
-                                ? 'bg-[#C83232] text-white hover:bg-[#A82424]'
-                                : 'border border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                          onClick={() => handleCopySingle(p)}
+                          title="Salin info pickup sebagai teks"
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                            copiedTaskId === p.id
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
                           }`}
                         >
-                          {assigningId === p.id
-                            ? 'Menugaskan...'
-                            : alreadySameCourier
-                              ? 'Sudah di Kurir Ini'
-                              : 'Assign'}
+                          {copiedTaskId === p.id ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          {copiedTaskId === p.id ? 'Tersalin' : 'Salin'}
                         </button>
-                      )}
 
-                      {isHeldByCourier && (
-                        <button
-                          type="button"
-                          disabled={returningId === p.id}
-                          onClick={() => handleReturnToBucket(p)}
-                          className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap transition-colors"
-                        >
-                          <Undo2 className="w-3.5 h-3.5 shrink-0" />
-                          {returningId === p.id
-                            ? 'Mengembalikan...'
-                            : 'Kembalikan ke Pickup List'}
-                        </button>
-                      )}
+                        {isInBucket && (
+                          <button
+                            type="button"
+                            disabled={assigningId === p.id || alreadySameCourier}
+                            onClick={() => handleAssignSingle(p)}
+                            className={`rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
+                              alreadySameCourier
+                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 cursor-default'
+                                : selectedCourier
+                                  ? 'bg-[#C83232] text-white hover:bg-[#A82424]'
+                                  : 'border border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            {assigningId === p.id
+                              ? 'Menugaskan...'
+                              : alreadySameCourier
+                                ? 'Sudah di Kurir Ini'
+                                : 'Assign'}
+                          </button>
+                        )}
+
+                        {isHeldByCourier && (
+                          <button
+                            type="button"
+                            disabled={returningId === p.id}
+                            onClick={() => handleReturnToBucket(p)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap transition-colors"
+                          >
+                            <Undo2 className="w-3.5 h-3.5 shrink-0" />
+                            {returningId === p.id
+                              ? 'Mengembalikan...'
+                              : 'Kembalikan ke Pickup List'}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -605,6 +657,24 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
               <h2 className="text-sm font-extrabold text-[#0F3D4C] tabular-nums">
                 Courier ({courierTasks.length})
               </h2>
+              {selectedCourier && courierTasks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleCopyCourierBatch}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold whitespace-nowrap transition-colors ${
+                    copiedBatch
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {copiedBatch ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedBatch ? 'Daftar Tersalin' : 'Salin Semua'}
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg text-[11px] w-fit">
@@ -742,19 +812,39 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
                         </div>
                       </button>
 
-                      {canReturnToBucket && (
+                      <div className="shrink-0 flex flex-wrap items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          disabled={returningId === p.id}
-                          onClick={() => handleReturnToBucket(p)}
-                          className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap transition-colors"
+                          onClick={() => handleCopySingle(p)}
+                          title="Salin info pickup sebagai teks"
+                          className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                            copiedTaskId === p.id
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                          }`}
                         >
-                          <Undo2 className="w-3.5 h-3.5 shrink-0" />
-                          {returningId === p.id
-                            ? 'Mengembalikan...'
-                            : 'Kembalikan ke Pickup List'}
+                          {copiedTaskId === p.id ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          {copiedTaskId === p.id ? 'Tersalin' : 'Salin'}
                         </button>
-                      )}
+
+                        {canReturnToBucket && (
+                          <button
+                            type="button"
+                            disabled={returningId === p.id}
+                            onClick={() => handleReturnToBucket(p)}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap transition-colors"
+                          >
+                            <Undo2 className="w-3.5 h-3.5 shrink-0" />
+                            {returningId === p.id
+                              ? 'Mengembalikan...'
+                              : 'Kembalikan ke Pickup List'}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
                 })}

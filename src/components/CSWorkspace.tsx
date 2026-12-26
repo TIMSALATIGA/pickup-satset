@@ -33,6 +33,7 @@ import {
   buildWhatsAppCustomerConfirmation,
   parseWhatsAppPickupText,
 } from '../utils/whatsappParser';
+import { copyTextToClipboard, formatPickupCopyText } from '../utils/pickupCopy';
 import { LiveSalatigaMap } from './LiveSalatigaMap';
 
 interface CSWorkspaceProps {
@@ -90,6 +91,16 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
     message: string;
   } | null>(null);
   const [copiedReply, setCopiedReply] = useState(false);
+  const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
+
+  const handleCopyTask = async (pickup: PickupRequest) => {
+    const ok = await copyTextToClipboard(formatPickupCopyText(pickup));
+    if (!ok) return;
+    setCopiedTaskId(pickup.id);
+    window.setTimeout(() => {
+      setCopiedTaskId((prev) => (prev === pickup.id ? null : prev));
+    }, 2000);
+  };
 
   const [statusFilter, setStatusFilter] = useState<'all' | 'mismatch' | PickupStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -914,6 +925,23 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                       </button>
 
                       <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyTask(p)}
+                          title="Salin info pickup sebagai teks"
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                            copiedTaskId === p.id
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {copiedTaskId === p.id ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          {copiedTaskId === p.id ? 'Tersalin' : 'Salin'}
+                        </button>
                         {canEdit && (
                           <button
                             type="button"

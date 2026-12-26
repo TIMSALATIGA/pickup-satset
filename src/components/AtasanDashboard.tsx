@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   Calendar,
+  Check,
+  Copy,
   Download,
   Edit3,
   Eye,
@@ -20,6 +22,7 @@ import {
   canExecutePickupTasks,
   formatInputOperatorLabel,
 } from '../types';
+import { copyTextToClipboard, formatPickupCopyText } from '../utils/pickupCopy';
 import { LiveSalatigaMap } from './LiveSalatigaMap';
 
 interface AtasanDashboardProps {
@@ -69,6 +72,16 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [showAllDates, setShowAllDates] = useState<boolean>(false);
   const [hoveredCourierKey, setHoveredCourierKey] = useState<string | null>(null);
+  const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
+
+  const handleCopyTask = async (pickup: PickupRequest) => {
+    const ok = await copyTextToClipboard(formatPickupCopyText(pickup));
+    if (!ok) return;
+    setCopiedTaskId(pickup.id);
+    window.setTimeout(() => {
+      setCopiedTaskId((prev) => (prev === pickup.id ? null : prev));
+    }, 2000);
+  };
 
   const latestAvailableDate = useMemo(() => {
     const keys = pickups
@@ -917,6 +930,23 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
                       </td>
                       <td className="py-3 px-4 text-right print:hidden">
                         <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyTask(p)}
+                            title="Salin info pickup sebagai teks"
+                            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                              copiedTaskId === p.id
+                                ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            {copiedTaskId === p.id ? (
+                              <Check className="w-3 h-3" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                            {copiedTaskId === p.id ? 'Tersalin' : 'Salin'}
+                          </button>
                           {onRequestEdit && (
                             <button
                               type="button"
