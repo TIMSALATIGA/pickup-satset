@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   ChevronRight,
@@ -28,6 +28,8 @@ import {
   getJakartaTodayMidday,
   isUndeliveryClosed,
 } from '../types';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { PaginationBar } from './PaginationBar';
 import { UndeliveryApexTab } from './undelivery/UndeliveryApexTab';
 import { UndeliveryCloseModal } from './undelivery/UndeliveryCloseModal';
 import { UndeliveryDetailDrawer } from './undelivery/UndeliveryDetailDrawer';
@@ -40,15 +42,153 @@ type UndeliveryTab = 'monitoring' | 'import' | 'apex' | 'report';
 interface ComplaintsWorkspaceProps {
   currentUser: UserProfile;
   items: UndeliveryItem[];
+  hasMoreItems?: boolean;
+  onLoadMoreItems?: () => void;
   onRefresh?: () => void;
   onNotify: (msg: string) => void;
 }
 
-const INITIAL_TABLE_LIMIT = 100;
+const PAGE_SIZE = 50;
+
+interface UndeliveryTableRowProps {
+  item: UndeliveryItem;
+  todayMidday: Date;
+  onCopyAwb: (awb: string) => void;
+  onQuickClose: (id: string) => void;
+  onOpenDetail: (id: string) => void;
+}
+
+const UndeliveryTableRow = memo<UndeliveryTableRowProps>(
+  ({ item: r, todayMidday, onCopyAwb, onQuickClose, onOpenDetail }) => {
+    const st = UNDELIVERY_STATUS_STYLE[r.statusMonitoring];
+    const aging = calculateUndeliveryAging(r.tglEntry, todayMidday);
+    const isActive = !isUndeliveryClosed(r.statusMonitoring);
+    const isOverdue = isActive && aging.days >= 4;
+
+    return (
+      <tr className="transition hover:bg-slate-50/90">
+        <td className="px-5 py-3.5 align-middle">
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono text-xs font-extrabold tracking-tight text-[#0A2C37]">
+              {r.awb}
+            </span>
+            <button
+              type="button"
+              onClick={() => onCopyAwb(r.awb)}
+              className="rounded p-0.5 text-slate-400 transition hover:bg-slate-100 hover:text-[#0F3D4C]"
+              title="Copy Resi"
+            >
+              <Copy className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="mt-1 inline-flex items-center gap-1 text-[11px] text-slate-400">
+            <Clock className="h-3 w-3" />
+            <span>
+              Entry: {r.tglEntry ? formatUndeliveryDateDisplay(r.tglEntry) : '-'}
+            </span>
+          </div>
+        </td>
+
+        <td className="px-4 py-3.5 align-middle">
+          <div
+            className="max-w-[210px] truncate text-xs font-extrabold uppercase text-slate-800"
+            title={r.shipper}
+          >
+            {r.shipper || '-'}
+          </div>
+          <div
+            className="mt-0.5 max-w-[210px] truncate text-[11px] text-slate-500"
+            title={r.consignee}
+          >
+            Ke: {r.consignee || '-'}
+          </div>
+        </td>
+
+        <td className="px-4 py-3.5 align-middle">
+          <span className="text-xs font-extrabold text-slate-900">
+            {r.dest || '-'}
+          </span>
+          {r.service && (
+            <span className="mt-0.5 block text-[11px] font-medium text-slate-400">
+              {r.service}
+            </span>
+          )}
+        </td>
+
+        <td className="px-4 py-3.5 align-middle">
+          <span
+            className={`inline-block rounded-full px-2.5 py-1 font-mono text-[11px] tabular-nums ${
+              isOverdue
+                ? 'bg-rose-100 font-extrabold text-rose-700'
+                : 'bg-slate-100 font-bold text-slate-700'
+            }`}
+          >
+            {aging.label}
+          </span>
+        </td>
+
+        <td className="px-4 py-3.5 align-middle">
+          <span
+            className={`inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide ${st.badgeClass}`}
+          >
+            {r.statusMonitoring}
+          </span>
+          <div className="mt-1 text-[11px] font-bold uppercase text-[#0F3D4C]">
+            {r.lastUpdateSistem || '-'}
+          </div>
+        </td>
+
+        <td className="max-w-[250px] px-4 py-3.5 align-middle">
+          <div className="line-clamp-2 text-xs leading-relaxed text-slate-600">
+            {r.lastFollowUp ? (
+              r.lastFollowUp
+            ) : (
+              <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                <Clock className="h-3 w-3" />
+                Belum ada catatan follow up
+              </span>
+            )}
+          </div>
+          {r.tglFollowUpText && (
+            <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+              {r.tglFollowUpText}
+            </div>
+          )}
+        </td>
+
+        <td className="whitespace-nowrap px-5 py-3.5 text-right align-middle">
+          <div className="inline-flex items-center justify-end gap-1.5">
+            {isActive && (
+              <button
+                type="button"
+                onClick={() => onQuickClose(r.id)}
+                className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 transition hover:border-emerald-600 hover:bg-emerald-600 hover:text-white"
+                title="Close Tiket"
+              >
+                Close Tiket
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onOpenDetail(r.id)}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-800 transition hover:border-[#0F3D4C] hover:bg-[#0F3D4C] hover:text-white"
+            >
+              <span>Detail / Update</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </td>
+      </tr>
+    );
+  }
+);
+UndeliveryTableRow.displayName = 'UndeliveryTableRow';
 
 export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
   currentUser,
   items,
+  hasMoreItems = false,
+  onLoadMoreItems,
   onRefresh,
   onNotify,
 }) => {
@@ -56,6 +196,7 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
 
   // Monitoring filters
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearch = useDebouncedValue(searchQuery, 300);
   const [statusFilter, setStatusFilter] = useState<string>('ACTIVE');
   const [dateFilter, setDateFilter] = useState('');
   const [agingFilter, setAgingFilter] = useState<'ALL' | '0_1' | '2_3' | '4_PLUS' | '7_PLUS'>(
@@ -65,7 +206,7 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
   const [sortFilter, setSortFilter] = useState<
     'AGING_DESC' | 'DEFAULT' | 'AGING_ASC' | 'DATE_DESC'
   >('AGING_DESC');
-  const [showAllRows, setShowAllRows] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
 
   // Selected item for Drawer & Quick Close Modal
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
@@ -105,7 +246,7 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
 
   // Filtered & sorted rows
   const filteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
 
     const matched = items.filter((r) => {
       let matchStatus = false;
@@ -176,9 +317,16 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
     });
 
     return matched;
-  }, [items, searchQuery, statusFilter, dateFilter, agingFilter, fuFilter, sortFilter, todayMidday]);
+  }, [items, debouncedSearch, statusFilter, dateFilter, agingFilter, fuFilter, sortFilter, todayMidday]);
 
-  const visibleItems = showAllRows ? filteredItems : filteredItems.slice(0, INITIAL_TABLE_LIMIT);
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedSearch, statusFilter, dateFilter, agingFilter, fuFilter, sortFilter]);
+
+  const visibleItems = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredItems.slice(start, start + PAGE_SIZE);
+  }, [filteredItems, currentPage]);
 
   const loadLogsForItem = useCallback(
     async (awbId: string) => {
@@ -207,7 +355,7 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
   const handleQuickFilterKpi = (status: UndeliveryStatus) => {
     setActiveTab('monitoring');
     setStatusFilter((prev) => (prev === status ? 'ACTIVE' : status));
-    setShowAllRows(false);
+    setCurrentPage(1);
   };
 
   const handleResetFilters = () => {
@@ -217,13 +365,24 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
     setAgingFilter('ALL');
     setFuFilter('ALL');
     setSortFilter('AGING_DESC');
-    setShowAllRows(false);
+    setCurrentPage(1);
   };
 
-  const handleCopyAwb = async (awb: string) => {
-    const ok = await copyToClipboard(awb);
-    onNotify(ok ? `No. Resi ${awb} disalin ke clipboard.` : 'Gagal menyalin No. Resi.');
-  };
+  const handleCopyAwb = useCallback(
+    async (awb: string) => {
+      const ok = await copyToClipboard(awb);
+      onNotify(ok ? `No. Resi ${awb} disalin ke clipboard.` : 'Gagal menyalin No. Resi.');
+    },
+    [onNotify]
+  );
+
+  const handleOpenCloseTarget = useCallback((id: string) => {
+    setCloseTargetId(id);
+  }, []);
+
+  const handleOpenDetailTarget = useCallback((id: string) => {
+    setSelectedItemId(id);
+  }, []);
 
   const handleQuickCloseConfirm = async (payload: {
     statusMonitoring: UndeliveryStatus;
@@ -426,7 +585,6 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
                   value={searchQuery}
                   onChange={(e) => {
                     setSearchQuery(e.target.value);
-                    setShowAllRows(false);
                   }}
                   placeholder="Cari AWB, Shipper, Consignee, Dest, Status Sistem, atau catatan follow up..."
                   className="w-full rounded-xl border border-slate-300 bg-slate-50/60 py-2.5 pl-10 pr-9 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#0F3D4C] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0F3D4C]/15"
@@ -448,7 +606,7 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
                   value={statusFilter}
                   onChange={(e) => {
                     setStatusFilter(e.target.value);
-                    setShowAllRows(false);
+                    setCurrentPage(1);
                   }}
                   className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
                 >
@@ -486,7 +644,7 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
                   value={dateFilter}
                   onChange={(e) => {
                     setDateFilter(e.target.value);
-                    setShowAllRows(false);
+                    setCurrentPage(1);
                   }}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
                 />
@@ -502,7 +660,7 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
                     setAgingFilter(
                       e.target.value as 'ALL' | '0_1' | '2_3' | '4_PLUS' | '7_PLUS'
                     );
-                    setShowAllRows(false);
+                    setCurrentPage(1);
                   }}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
                 >
@@ -522,7 +680,7 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
                   value={fuFilter}
                   onChange={(e) => {
                     setFuFilter(e.target.value as 'ALL' | 'BELUM' | 'SUDAH');
-                    setShowAllRows(false);
+                    setCurrentPage(1);
                   }}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0F3D4C] focus:outline-none"
                 >
@@ -566,18 +724,17 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
               <span>
-                Menampilkan <strong className="text-[#0A2C37]">{filteredItems.length}</strong> dari
-                total <strong className="text-[#0A2C37]">{items.length}</strong> resi
+                Menampilkan <strong className="text-[#0A2C37]">{visibleItems.length}</strong> dari{' '}
+                <strong className="text-[#0A2C37]">{filteredItems.length}</strong> resi terfilter
+                (total <strong className="text-[#0A2C37]">{items.length}</strong> resi dimuat)
               </span>
-              {filteredItems.length > INITIAL_TABLE_LIMIT && (
+              {hasMoreItems && onLoadMoreItems && (
                 <button
                   type="button"
-                  onClick={() => setShowAllRows((v) => !v)}
+                  onClick={onLoadMoreItems}
                   className="font-bold text-[#0F3D4C] underline hover:text-[#0A2C37]"
                 >
-                  {showAllRows
-                    ? `Batasi ke ${INITIAL_TABLE_LIMIT} baris pertama`
-                    : `Tampilkan semua ${filteredItems.length} baris`}
+                  Muat lebih banyak dari server
                 </button>
               )}
             </div>
@@ -632,135 +789,29 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    visibleItems.map((r) => {
-                      const st = UNDELIVERY_STATUS_STYLE[r.statusMonitoring];
-                      const aging = calculateUndeliveryAging(r.tglEntry, todayMidday);
-                      const isActive = !isUndeliveryClosed(r.statusMonitoring);
-                      const isOverdue = isActive && aging.days >= 4;
-
-                      return (
-                        <tr
-                          key={r.id}
-                          className="transition hover:bg-slate-50/90"
-                        >
-                          <td className="px-5 py-3.5 align-middle">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono text-xs font-extrabold tracking-tight text-[#0A2C37]">
-                                {r.awb}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleCopyAwb(r.awb)}
-                                className="rounded p-0.5 text-slate-400 transition hover:bg-slate-100 hover:text-[#0F3D4C]"
-                                title="Copy Resi"
-                              >
-                                <Copy className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                            <div className="mt-1 inline-flex items-center gap-1 text-[11px] text-slate-400">
-                              <Clock className="h-3 w-3" />
-                              <span>
-                                Entry: {r.tglEntry ? formatUndeliveryDateDisplay(r.tglEntry) : '-'}
-                              </span>
-                            </div>
-                          </td>
-
-                          <td className="px-4 py-3.5 align-middle">
-                            <div
-                              className="max-w-[210px] truncate text-xs font-extrabold uppercase text-slate-800"
-                              title={r.shipper}
-                            >
-                              {r.shipper || '-'}
-                            </div>
-                            <div
-                              className="mt-0.5 max-w-[210px] truncate text-[11px] text-slate-500"
-                              title={r.consignee}
-                            >
-                              Ke: {r.consignee || '-'}
-                            </div>
-                          </td>
-
-                          <td className="px-4 py-3.5 align-middle">
-                            <span className="text-xs font-extrabold text-slate-900">
-                              {r.dest || '-'}
-                            </span>
-                            {r.service && (
-                              <span className="mt-0.5 block text-[11px] font-medium text-slate-400">
-                                {r.service}
-                              </span>
-                            )}
-                          </td>
-
-                          <td className="px-4 py-3.5 align-middle">
-                            <span
-                              className={`inline-block rounded-full px-2.5 py-1 font-mono text-[11px] tabular-nums ${
-                                isOverdue
-                                  ? 'bg-rose-100 font-extrabold text-rose-700'
-                                  : 'bg-slate-100 font-bold text-slate-700'
-                              }`}
-                            >
-                              {aging.label}
-                            </span>
-                          </td>
-
-                          <td className="px-4 py-3.5 align-middle">
-                            <span
-                              className={`inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide ${st.badgeClass}`}
-                            >
-                              {r.statusMonitoring}
-                            </span>
-                            <div className="mt-1 text-[11px] font-bold uppercase text-[#0F3D4C]">
-                              {r.lastUpdateSistem || '-'}
-                            </div>
-                          </td>
-
-                          <td className="max-w-[250px] px-4 py-3.5 align-middle">
-                            <div className="line-clamp-2 text-xs leading-relaxed text-slate-600">
-                              {r.lastFollowUp ? (
-                                r.lastFollowUp
-                              ) : (
-                                <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-                                  <Clock className="h-3 w-3" />
-                                  Belum ada catatan follow up
-                                </span>
-                              )}
-                            </div>
-                            {r.tglFollowUpText && (
-                              <div className="mt-0.5 font-mono text-[10px] text-slate-400">
-                                {r.tglFollowUpText}
-                              </div>
-                            )}
-                          </td>
-
-                          <td className="whitespace-nowrap px-5 py-3.5 text-right align-middle">
-                            <div className="inline-flex items-center justify-end gap-1.5">
-                              {isActive && (
-                                <button
-                                  type="button"
-                                  onClick={() => setCloseTargetId(r.id)}
-                                  className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 transition hover:border-emerald-600 hover:bg-emerald-600 hover:text-white"
-                                  title="Close Tiket"
-                                >
-                                  Close Tiket
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => setSelectedItemId(r.id)}
-                                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-800 transition hover:border-[#0F3D4C] hover:bg-[#0F3D4C] hover:text-white"
-                              >
-                                <span>Detail / Update</span>
-                                <ChevronRight className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
+                    visibleItems.map((r) => (
+                      <UndeliveryTableRow
+                        key={r.id}
+                        item={r}
+                        todayMidday={todayMidday}
+                        onCopyAwb={handleCopyAwb}
+                        onQuickClose={handleOpenCloseTarget}
+                        onOpenDetail={handleOpenDetailTarget}
+                      />
+                    ))
                   )}
                 </tbody>
               </table>
             </div>
+            <PaginationBar
+              currentPage={currentPage}
+              pageSize={PAGE_SIZE}
+              totalItems={filteredItems.length}
+              onPageChange={setCurrentPage}
+              hasMoreServer={hasMoreItems}
+              onLoadMoreServer={onLoadMoreItems}
+              itemLabel="resi undelivery"
+            />
           </div>
         </div>
       )}

@@ -1,35 +1,16 @@
+import '@fontsource/plus-jakarta-sans/latin-400.css';
+import '@fontsource/plus-jakarta-sans/latin-500.css';
+import '@fontsource/plus-jakarta-sans/latin-600.css';
+import '@fontsource/plus-jakarta-sans/latin-700.css';
+import '@fontsource/plus-jakarta-sans/latin-800.css';
+import '@fontsource/jetbrains-mono/latin-400.css';
+import '@fontsource/jetbrains-mono/latin-600.css';
+import '@fontsource/jetbrains-mono/latin-700.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
-
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  let reloadingForSwUpdate = false;
-
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloadingForSwUpdate) return;
-    reloadingForSwUpdate = true;
-    window.location.reload();
-  });
-
-  registerSW({
-    immediate: true,
-    onRegisteredSW(_swUrl, registration) {
-      if (!registration) return;
-      const checkUpdate = () => {
-        void registration.update().catch(() => undefined);
-      };
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-          checkUpdate();
-        }
-      });
-      window.setInterval(checkUpdate, 60 * 60 * 1000);
-    },
-  });
-}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

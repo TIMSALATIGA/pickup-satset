@@ -12,6 +12,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { provisionPasswordAccount } from '../firebase';
 import {
   createStaffAccount,
@@ -58,13 +59,14 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
 
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [editing, setEditing] = useState<StaffAccount | null>(null);
   const [seeding, setSeeding] = useState(false);
 
   const isPasswordMode = role === 'cs' && csAuthMode === 'password';
 
   const filteredStaff = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return staffAccounts.filter((s) => {
       if (roleFilter !== 'all' && s.role !== roleFilter) return false;
       if (!q) return true;
@@ -74,7 +76,7 @@ export const SuperadminWorkspace: React.FC<SuperadminWorkspaceProps> = ({
         formatAccountIdentifier(s.email).toLowerCase().includes(q)
       );
     });
-  }, [staffAccounts, roleFilter, search]);
+  }, [staffAccounts, roleFilter, debouncedSearch]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();

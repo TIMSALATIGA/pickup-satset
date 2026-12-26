@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   ChevronRight,
   ClipboardList,
   Flag,
@@ -10,6 +11,7 @@ import {
   Smartphone,
   Truck,
 } from 'lucide-react';
+import { usePageVisibility } from '../hooks/usePageVisibility';
 import { upsertCourierLocation } from '../services/firestoreService';
 import {
   CourierLocation,
@@ -19,9 +21,22 @@ import {
   STATUS_META,
   UserProfile,
 } from '../types';
-import { LiveSalatigaMap } from './LiveSalatigaMap';
+import { LazySalatigaMap } from './LazySalatigaMap';
 import { PWAInstallButton } from './PWAInstallButton';
-import { ProofImage } from './ProofImage';
+
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+const GPS_MIN_INTERVAL_MS = 30_000;
+const GPS_MIN_DISTANCE_METERS = 50;
 
 interface CourierMobilePWAProps {
   currentUser: UserProfile;
@@ -47,7 +62,9 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
   );
   const [hasStarted, setHasStarted] = useState<boolean>(() => Boolean(existingLocation?.isSharing));
   const [shiftFeedback, setShiftFeedback] = useState('');
+  const isPageVisible = usePageVisibility();
   const lastCoordsRef = useRef<{ lat: number; lng: number; accuracy?: number } | null>(null);
+  const lastPushedCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const watchIdRef = useRef<number | null>(null);
   const lastPushAtRef = useRef<number>(0);
 
@@ -89,9 +106,9 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
     }
   }, [existingLocation?.isSharing, hasStarted]);
 
-  // Background geolocation tracking for authorized live monitoring (kept silent in courier UI)
+  // Background geolocation tracking for authorized live monitoring (paused when app is hidden)
   useEffect(() => {
-    if (!hasStarted) {
+    if (!hasStarted || !isPageVisible) {
       if (watchIdRef.current !== null && 'geolocation' in navigator) {
         navigator.geolocation.clearWatch(watchIdRef.current);
         watchIdRef.current = null;
@@ -113,8 +130,15 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
         lastCoordsRef.current = { lat, lng, accuracy };
 
         const now = Date.now();
-        if (now - lastPushAtRef.current >= 12000) {
+        const elapsed = now - lastPushAtRef.current;
+        const prevPushed = lastPushedCoordsRef.current;
+        const movedMeters = prevPushed
+          ? haversineMeters(prevPushed.lat, prevPushed.lng, lat, lng)
+          : Infinity;
+
+        if (elapsed >= GPS_MIN_INTERVAL_MS || movedMeters > GPS_MIN_DISTANCE_METERS) {
           lastPushAtRef.current = now;
+          lastPushedCoordsRef.current = { lat, lng };
           void upsertCourierLocation({
             courierId: currentUser.uid,
             courierName: currentUser.displayName,
@@ -129,7 +153,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
       () => {
         // Keep OS permission flow intact without exposing internal location telemetry in courier UI
       },
-      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+      { enableHighAccuracy: true, maximumAge: 15000, timeout: 15000 }
     );
 
     return () => {
@@ -138,15 +162,16 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
         watchIdRef.current = null;
       }
     };
-  }, [hasStarted, currentUser, activeTasks]);
+  }, [hasStarted, isPageVisible, currentUser, activeTasks]);
 
   const handleStartShift = async () => {
     setShiftFeedback('');
-    lastPushAtRef.current = 0;
-    setHasStarted(true);
-
     const initLat = lastCoordsRef.current?.lat ?? existingLocation?.lat ?? SALATIGA_HUB.lat;
     const initLng = lastCoordsRef.current?.lng ?? existingLocation?.lng ?? SALATIGA_HUB.lng;
+    lastPushAtRef.current = Date.now();
+    lastPushedCoordsRef.current = { lat: initLat, lng: initLng };
+    setHasStarted(true);
+
     await upsertCourierLocation({
       courierId: currentUser.uid,
       courierName: currentUser.displayName,
@@ -386,7 +411,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
             </div>
           )}
           <div className="rounded-2xl border border-slate-200 bg-white p-3">
-            <LiveSalatigaMap
+            <LazySalatigaMap
               pickups={activeTasks}
               courierLocations={[]}
               onSelectPickup={(p) => {
@@ -434,11 +459,13 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                   </div>
                 </div>
                 {p.proofPhotoUrl && (
-                  <ProofImage
-                    src={p.proofPhotoUrl}
-                    alt={p.ticketCode}
-                    className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0"
-                  />
+                  <span
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 shrink-0"
+                    title="Ketuk untuk membuka detail dan melihat foto bukti"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[#0F3D4C]" />
+                    Foto
+                  </span>
                 )}
               </button>
             ))

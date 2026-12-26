@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -10,6 +10,7 @@ import {
   Undo2,
   UserCheck,
 } from 'lucide-react';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import {
   assignPickupsBatch,
   getTodayDateKey,
@@ -30,11 +31,234 @@ import {
   formatCourierBatchCopyText,
   formatPickupCopyText,
 } from '../utils/pickupCopy';
+import { PaginationBar } from './PaginationBar';
+
+const PAGE_SIZE = 50;
+
+interface BucketPickupRowProps {
+  pickup: PickupRequest;
+  isChecked: boolean;
+  isCopied: boolean;
+  hasSelectedCourier: boolean;
+  alreadySameCourier: boolean;
+  isAssigning: boolean;
+  isReturning: boolean;
+  onToggleSelect: (id: string) => void;
+  onSelectPickup: (pickup: PickupRequest) => void;
+  onCopy: (pickup: PickupRequest) => void;
+  onAssign: (pickup: PickupRequest) => void;
+  onReturn: (pickup: PickupRequest) => void;
+}
+
+const BucketPickupRow = memo<BucketPickupRowProps>(
+  ({
+    pickup: p,
+    isChecked,
+    isCopied,
+    hasSelectedCourier,
+    alreadySameCourier,
+    isAssigning,
+    isReturning,
+    onToggleSelect,
+    onSelectPickup,
+    onCopy,
+    onAssign,
+    onReturn,
+  }) => {
+    const meta = STATUS_META[p.status];
+    const isInBucket = p.status === 'pending' || p.status === 'reassigned_needed';
+    const isHeldByCourier =
+      !isInBucket &&
+      p.status !== 'picked_up' &&
+      p.status !== 'failed' &&
+      Boolean(p.assignedCourierId);
+
+    return (
+      <div
+        className={`p-3.5 flex items-start gap-3 transition-colors ${
+          isChecked ? 'bg-[#E2EDF1]/50' : 'bg-white hover:bg-slate-50'
+        }`}
+      >
+        {isInBucket ? (
+          <input
+            type="checkbox"
+            checked={isChecked}
+            onChange={() => onToggleSelect(p.id)}
+            aria-label={`Pilih ${p.customerName}`}
+            className="mt-1 rounded border-slate-300 text-[#0F3D4C]"
+          />
+        ) : (
+          <span className="w-4 shrink-0" />
+        )}
+
+        <button
+          type="button"
+          onClick={() => onSelectPickup(p)}
+          className="flex-1 min-w-0 text-left group"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+            <span className="font-mono font-bold text-[#0F3D4C] tabular-nums">{p.ticketCode}</span>
+            <span aria-hidden="true">·</span>
+            <span className={`font-semibold ${meta.textClass}`}>{meta.label}</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{p.packageCount} koli</span>
+          </div>
+
+          <div className="text-sm font-bold text-slate-900 group-hover:text-[#0F3D4C] group-hover:underline mt-0.5 truncate">
+            {p.customerName}
+          </div>
+          <div className="text-xs text-slate-600 line-clamp-2 mt-0.5">
+            {p.address}
+            {p.district ? ` (Kec. ${p.district})` : ''}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap gap-x-2">
+            <span>
+              Kurir: <strong className="text-slate-700">{p.assignedCourierName}</strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Petugas Input:{' '}
+              <strong className="text-slate-700">
+                {formatInputOperatorLabel(p.inputOperatorName)}
+              </strong>
+            </span>
+          </div>
+        </button>
+
+        <div className="shrink-0 flex flex-wrap items-center justify-end gap-1.5">
+          <button
+            type="button"
+            onClick={() => onCopy(p)}
+            title="Salin info pickup sebagai teks"
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+              isCopied
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            {isCopied ? 'Tersalin' : 'Salin'}
+          </button>
+
+          {isInBucket && (
+            <button
+              type="button"
+              disabled={isAssigning || alreadySameCourier}
+              onClick={() => onAssign(p)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
+                alreadySameCourier
+                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 cursor-default'
+                  : hasSelectedCourier
+                    ? 'bg-[#C83232] text-white hover:bg-[#A82424]'
+                    : 'border border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {isAssigning
+                ? 'Menugaskan...'
+                : alreadySameCourier
+                  ? 'Sudah di Kurir Ini'
+                  : 'Assign'}
+            </button>
+          )}
+
+          {isHeldByCourier && (
+            <button
+              type="button"
+              disabled={isReturning}
+              onClick={() => onReturn(p)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap transition-colors"
+            >
+              <Undo2 className="w-3.5 h-3.5 shrink-0" />
+              {isReturning ? 'Mengembalikan...' : 'Kembalikan ke Pickup List'}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+);
+BucketPickupRow.displayName = 'BucketPickupRow';
+
+interface CourierTaskRowProps {
+  pickup: PickupRequest;
+  isCopied: boolean;
+  isReturning: boolean;
+  onSelectPickup: (pickup: PickupRequest) => void;
+  onCopy: (pickup: PickupRequest) => void;
+  onReturn: (pickup: PickupRequest) => void;
+}
+
+const CourierTaskRow = memo<CourierTaskRowProps>(
+  ({ pickup: p, isCopied, isReturning, onSelectPickup, onCopy, onReturn }) => {
+    const meta = STATUS_META[p.status];
+    const canReturnToBucket =
+      p.status !== 'picked_up' && p.status !== 'failed' && Boolean(p.assignedCourierId);
+    return (
+      <div className="p-3.5 bg-white hover:bg-[#E2EDF1]/25 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => onSelectPickup(p)}
+          className="flex-1 min-w-0 text-left group"
+        >
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+            <span className="font-mono font-bold text-[#0F3D4C] tabular-nums">{p.ticketCode}</span>
+            <span className={`font-bold ${meta.textClass}`}>{meta.label}</span>
+          </div>
+          <div className="text-sm font-bold text-slate-900 group-hover:text-[#0F3D4C] group-hover:underline mt-0.5 truncate">
+            {p.customerName}
+          </div>
+          <div className="text-xs text-slate-600 line-clamp-2 mt-0.5">
+            {p.address}
+            {p.district ? ` (Kec. ${p.district})` : ''}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1 tabular-nums flex flex-wrap gap-x-2">
+            <span>
+              {p.packageCount} koli · {p.estimatedWeightKg} kg
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>Input: {formatInputOperatorLabel(p.inputOperatorName)}</span>
+          </div>
+        </button>
+
+        <div className="shrink-0 flex flex-wrap items-center justify-end gap-1.5">
+          <button
+            type="button"
+            onClick={() => onCopy(p)}
+            title="Salin info pickup sebagai teks"
+            className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+              isCopied
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            {isCopied ? 'Tersalin' : 'Salin'}
+          </button>
+
+          {canReturnToBucket && (
+            <button
+              type="button"
+              disabled={isReturning}
+              onClick={() => onReturn(p)}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap transition-colors"
+            >
+              <Undo2 className="w-3.5 h-3.5 shrink-0" />
+              {isReturning ? 'Mengembalikan...' : 'Kembalikan ke Pickup List'}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+);
+CourierTaskRow.displayName = 'CourierTaskRow';
 
 interface PickupListWorkspaceProps {
   currentUser: UserProfile;
   pickups: PickupRequest[];
   couriers: StaffAccount[];
+  hasMorePickups?: boolean;
+  onLoadMorePickups?: () => void;
   onSelectPickup: (pickup: PickupRequest) => void;
   onOpenCreateOrder?: () => void;
 }
@@ -43,6 +267,8 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
   currentUser,
   pickups,
   couriers,
+  hasMorePickups = false,
+  onLoadMorePickups,
   onSelectPickup,
   onOpenCreateOrder,
 }) => {
@@ -56,14 +282,18 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
   // Left Panel: Pickup List states
   const [leftSearchInput, setLeftSearchInput] = useState('');
   const [leftSearchApplied, setLeftSearchApplied] = useState('');
+  const debouncedLeftSearch = useDebouncedValue(leftSearchInput, 300);
   const [leftScope, setLeftScope] = useState<'queue' | 'all'>('queue');
+  const [leftPage, setLeftPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   // Right Panel: Courier Active Tasks states
   const [selectedCourierId, setSelectedCourierId] = useState<string>('');
   const [rightSearchInput, setRightSearchInput] = useState('');
   const [rightSearchApplied, setRightSearchApplied] = useState('');
+  const debouncedRightSearch = useDebouncedValue(rightSearchInput, 300);
   const [rightScope, setRightScope] = useState<'active' | 'all'>('active');
+  const [rightPage, setRightPage] = useState(1);
   const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
   const [copiedBatch, setCopiedBatch] = useState(false);
 
@@ -74,6 +304,14 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
     null
   );
   const courierSelectRef = useRef<HTMLSelectElement | null>(null);
+
+  useEffect(() => {
+    setLeftPage(1);
+  }, [debouncedLeftSearch, leftSearchApplied, leftScope, dateFrom, dateTo, showAllDates]);
+
+  useEffect(() => {
+    setRightPage(1);
+  }, [debouncedRightSearch, rightSearchApplied, rightScope, selectedCourierId, dateFrom, dateTo, showAllDates]);
 
   const availableCouriers = useMemo(
     () => couriers.filter((c) => c.isActive && canExecutePickupTasks(c.role)),
@@ -95,7 +333,7 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
   }, [pickups, showAllDates, dateFrom, dateTo]);
 
   const leftPickups = useMemo(() => {
-    const q = (leftSearchApplied || leftSearchInput).trim().toLowerCase();
+    const q = (leftSearchApplied || debouncedLeftSearch).trim().toLowerCase();
     return dateFilteredPickups.filter((p) => {
       if (leftScope === 'queue') {
         if (p.status !== 'pending' && p.status !== 'reassigned_needed') return false;
@@ -109,14 +347,19 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
         (p.inputOperatorName || '').toLowerCase().includes(q)
       );
     });
-  }, [dateFilteredPickups, leftScope, leftSearchApplied, leftSearchInput]);
+  }, [dateFilteredPickups, leftScope, leftSearchApplied, debouncedLeftSearch]);
+
+  const pagedLeftPickups = useMemo(() => {
+    const start = (leftPage - 1) * PAGE_SIZE;
+    return leftPickups.slice(start, start + PAGE_SIZE);
+  }, [leftPickups, leftPage]);
 
   const courierTasks = useMemo(() => {
     if (!selectedCourier) return [];
     const targetIds = new Set<string>(
       [selectedCourier.linkedUid, selectedCourier.id].filter((v): v is string => Boolean(v))
     );
-    const q = (rightSearchApplied || rightSearchInput).trim().toLowerCase();
+    const q = (rightSearchApplied || debouncedRightSearch).trim().toLowerCase();
 
     return dateFilteredPickups.filter((p) => {
       if (!targetIds.has(p.assignedCourierId)) return false;
@@ -143,8 +386,13 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
     dateFilteredPickups,
     rightScope,
     rightSearchApplied,
-    rightSearchInput,
+    debouncedRightSearch,
   ]);
+
+  const pagedCourierTasks = useMemo(() => {
+    const start = (rightPage - 1) * PAGE_SIZE;
+    return courierTasks.slice(start, start + PAGE_SIZE);
+  }, [courierTasks, rightPage]);
 
   const promptSelectCourier = () => {
     setFeedback({
@@ -266,14 +514,14 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
     }
   };
 
-  const toggleSelect = (id: string) => {
+  const toggleSelect = useCallback((id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  };
+  }, []);
 
   const selectAllUnassigned = () => {
     const ids = leftPickups
@@ -283,14 +531,14 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
     setActionsOpen(false);
   };
 
-  const handleCopySingle = async (pickup: PickupRequest) => {
+  const handleCopySingle = useCallback(async (pickup: PickupRequest) => {
     const ok = await copyTextToClipboard(formatPickupCopyText(pickup));
     if (!ok) return;
     setCopiedTaskId(pickup.id);
     window.setTimeout(() => {
       setCopiedTaskId((prev) => (prev === pickup.id ? null : prev));
     }, 2000);
-  };
+  }, []);
 
   const handleCopyCourierBatch = async () => {
     if (!selectedCourier || courierTasks.length === 0) return;
@@ -492,7 +740,7 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
                 value={leftSearchInput}
                 onChange={(e) => {
                   setLeftSearchInput(e.target.value);
-                  setLeftSearchApplied(e.target.value);
+                  if (e.target.value === '') setLeftSearchApplied('');
                 }}
                 placeholder="Cari nama pengirim, alamat, atau tiket..."
                 className="flex-1 min-w-0 rounded-l-lg border border-r-0 border-slate-300 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F3D4C] focus:outline-none"
@@ -516,135 +764,44 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
                 </p>
               </div>
             ) : (
-              <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
-                {leftPickups.map((p) => {
-                  const meta = STATUS_META[p.status];
-                  const isInBucket =
-                    p.status === 'pending' || p.status === 'reassigned_needed';
-                  const isHeldByCourier =
-                    !isInBucket &&
-                    p.status !== 'picked_up' &&
-                    p.status !== 'failed' &&
-                    Boolean(p.assignedCourierId);
-                  const isChecked = isInBucket && selectedIds.has(p.id);
-                  const alreadySameCourier =
-                    selectedCourier !== null &&
-                    ((Boolean(selectedCourier.linkedUid) &&
-                      p.assignedCourierId === selectedCourier.linkedUid) ||
-                      p.assignedCourierId === selectedCourier.id);
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="divide-y divide-slate-200">
+                  {pagedLeftPickups.map((p) => {
+                    const isInBucket = p.status === 'pending' || p.status === 'reassigned_needed';
+                    const alreadySameCourier =
+                      selectedCourier !== null &&
+                      ((Boolean(selectedCourier.linkedUid) &&
+                        p.assignedCourierId === selectedCourier.linkedUid) ||
+                        p.assignedCourierId === selectedCourier.id);
 
-                  return (
-                    <div
-                      key={p.id}
-                      className={`p-3.5 flex items-start gap-3 transition-colors ${
-                        isChecked ? 'bg-[#E2EDF1]/50' : 'bg-white hover:bg-slate-50'
-                      }`}
-                    >
-                      {isInBucket ? (
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => toggleSelect(p.id)}
-                          aria-label={`Pilih ${p.customerName}`}
-                          className="mt-1 rounded border-slate-300 text-[#0F3D4C]"
-                        />
-                      ) : (
-                        <span className="w-4 shrink-0" />
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => onSelectPickup(p)}
-                        className="flex-1 min-w-0 text-left group"
-                      >
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                          <span className="font-mono font-bold text-[#0F3D4C] tabular-nums">
-                            {p.ticketCode}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className={`font-semibold ${meta.textClass}`}>{meta.label}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="tabular-nums">{p.packageCount} koli</span>
-                        </div>
-
-                        <div className="text-sm font-bold text-slate-900 group-hover:text-[#0F3D4C] group-hover:underline mt-0.5 truncate">
-                          {p.customerName}
-                        </div>
-                        <div className="text-xs text-slate-600 line-clamp-2 mt-0.5">
-                          {p.address}
-                          {p.district ? ` (Kec. ${p.district})` : ''}
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap gap-x-2">
-                          <span>
-                            Kurir: <strong className="text-slate-700">{p.assignedCourierName}</strong>
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span>
-                            Petugas Input:{' '}
-                            <strong className="text-slate-700">
-                              {formatInputOperatorLabel(p.inputOperatorName)}
-                            </strong>
-                          </span>
-                        </div>
-                      </button>
-
-                      <div className="shrink-0 flex flex-wrap items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleCopySingle(p)}
-                          title="Salin info pickup sebagai teks"
-                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
-                            copiedTaskId === p.id
-                              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                          }`}
-                        >
-                          {copiedTaskId === p.id ? (
-                            <Check className="w-3.5 h-3.5" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                          {copiedTaskId === p.id ? 'Tersalin' : 'Salin'}
-                        </button>
-
-                        {isInBucket && (
-                          <button
-                            type="button"
-                            disabled={assigningId === p.id || alreadySameCourier}
-                            onClick={() => handleAssignSingle(p)}
-                            className={`rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
-                              alreadySameCourier
-                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 cursor-default'
-                                : selectedCourier
-                                  ? 'bg-[#C83232] text-white hover:bg-[#A82424]'
-                                  : 'border border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
-                            }`}
-                          >
-                            {assigningId === p.id
-                              ? 'Menugaskan...'
-                              : alreadySameCourier
-                                ? 'Sudah di Kurir Ini'
-                                : 'Assign'}
-                          </button>
-                        )}
-
-                        {isHeldByCourier && (
-                          <button
-                            type="button"
-                            disabled={returningId === p.id}
-                            onClick={() => handleReturnToBucket(p)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap transition-colors"
-                          >
-                            <Undo2 className="w-3.5 h-3.5 shrink-0" />
-                            {returningId === p.id
-                              ? 'Mengembalikan...'
-                              : 'Kembalikan ke Pickup List'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                    return (
+                      <BucketPickupRow
+                        key={p.id}
+                        pickup={p}
+                        isChecked={isInBucket && selectedIds.has(p.id)}
+                        isCopied={copiedTaskId === p.id}
+                        hasSelectedCourier={selectedCourier !== null}
+                        alreadySameCourier={alreadySameCourier}
+                        isAssigning={assigningId === p.id}
+                        isReturning={returningId === p.id}
+                        onToggleSelect={toggleSelect}
+                        onSelectPickup={onSelectPickup}
+                        onCopy={handleCopySingle}
+                        onAssign={handleAssignSingle}
+                        onReturn={handleReturnToBucket}
+                      />
+                    );
+                  })}
+                </div>
+                <PaginationBar
+                  currentPage={leftPage}
+                  pageSize={PAGE_SIZE}
+                  totalItems={leftPickups.length}
+                  onPageChange={setLeftPage}
+                  hasMoreServer={hasMorePickups}
+                  onLoadMoreServer={onLoadMorePickups}
+                  itemLabel="task"
+                />
               </div>
             )}
           </div>
@@ -742,7 +899,7 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
                 value={rightSearchInput}
                 onChange={(e) => {
                   setRightSearchInput(e.target.value);
-                  setRightSearchApplied(e.target.value);
+                  if (e.target.value === '') setRightSearchApplied('');
                 }}
                 placeholder="Cari tugas kurir terpilih..."
                 className="flex-1 min-w-0 rounded-l-lg border border-r-0 border-slate-300 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F3D4C] focus:outline-none"
@@ -773,81 +930,29 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
                 </p>
               </div>
             ) : (
-              <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
-                {courierTasks.map((p) => {
-                  const meta = STATUS_META[p.status];
-                  const canReturnToBucket =
-                    p.status !== 'picked_up' &&
-                    p.status !== 'failed' &&
-                    Boolean(p.assignedCourierId);
-                  return (
-                    <div
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="divide-y divide-slate-200">
+                  {pagedCourierTasks.map((p) => (
+                    <CourierTaskRow
                       key={p.id}
-                      className="p-3.5 bg-white hover:bg-[#E2EDF1]/25 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onSelectPickup(p)}
-                        className="flex-1 min-w-0 text-left group"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                          <span className="font-mono font-bold text-[#0F3D4C] tabular-nums">
-                            {p.ticketCode}
-                          </span>
-                          <span className={`font-bold ${meta.textClass}`}>{meta.label}</span>
-                        </div>
-                        <div className="text-sm font-bold text-slate-900 group-hover:text-[#0F3D4C] group-hover:underline mt-0.5 truncate">
-                          {p.customerName}
-                        </div>
-                        <div className="text-xs text-slate-600 line-clamp-2 mt-0.5">
-                          {p.address}
-                          {p.district ? ` (Kec. ${p.district})` : ''}
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-1 tabular-nums flex flex-wrap gap-x-2">
-                          <span>
-                            {p.packageCount} koli · {p.estimatedWeightKg} kg
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span>Input: {formatInputOperatorLabel(p.inputOperatorName)}</span>
-                        </div>
-                      </button>
-
-                      <div className="shrink-0 flex flex-wrap items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleCopySingle(p)}
-                          title="Salin info pickup sebagai teks"
-                          className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
-                            copiedTaskId === p.id
-                              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                          }`}
-                        >
-                          {copiedTaskId === p.id ? (
-                            <Check className="w-3.5 h-3.5" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                          {copiedTaskId === p.id ? 'Tersalin' : 'Salin'}
-                        </button>
-
-                        {canReturnToBucket && (
-                          <button
-                            type="button"
-                            disabled={returningId === p.id}
-                            onClick={() => handleReturnToBucket(p)}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap transition-colors"
-                          >
-                            <Undo2 className="w-3.5 h-3.5 shrink-0" />
-                            {returningId === p.id
-                              ? 'Mengembalikan...'
-                              : 'Kembalikan ke Pickup List'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                      pickup={p}
+                      isCopied={copiedTaskId === p.id}
+                      isReturning={returningId === p.id}
+                      onSelectPickup={onSelectPickup}
+                      onCopy={handleCopySingle}
+                      onReturn={handleReturnToBucket}
+                    />
+                  ))}
+                </div>
+                <PaginationBar
+                  currentPage={rightPage}
+                  pageSize={PAGE_SIZE}
+                  totalItems={courierTasks.length}
+                  onPageChange={setRightPage}
+                  hasMoreServer={hasMorePickups}
+                  onLoadMoreServer={onLoadMorePickups}
+                  itemLabel="tugas kurir"
+                />
               </div>
             )}
           </div>

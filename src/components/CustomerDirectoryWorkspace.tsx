@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -30,11 +30,17 @@ import {
   canManageCustomerDirectory,
   canMergeCustomerDuplicates,
 } from '../types';
-import { LiveSalatigaMap } from './LiveSalatigaMap';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { LazySalatigaMap } from './LazySalatigaMap';
+import { PaginationBar } from './PaginationBar';
+
+const PAGE_SIZE = 50;
 
 interface CustomerDirectoryWorkspaceProps {
   currentUser: UserProfile;
   savedCustomers: SavedCustomer[];
+  hasMoreCustomers?: boolean;
+  onLoadMoreCustomers?: () => void;
   onNotify: (message: string) => void;
 }
 
@@ -184,17 +190,134 @@ function formatDateTime(d: Date | null): string {
   });
 }
 
+interface DuplicateSummary {
+  hasDuplicatePhone: boolean;
+  hasDuplicateName: boolean;
+  hasSimilarName: boolean;
+  hasDuplicateAddress: boolean;
+  isDuplicate: boolean;
+}
+
+interface CustomerTableRowProps {
+  customer: SavedCustomer;
+  dupInfo?: DuplicateSummary;
+  onOpenDetail: (customer: SavedCustomer) => void;
+  onOpenEdit: (customer: SavedCustomer) => void;
+  onRequestDelete: (customer: SavedCustomer) => void;
+}
+
+const CustomerTableRow = memo<CustomerTableRowProps>(
+  ({ customer: item, dupInfo, onOpenDetail, onOpenEdit, onRequestDelete }) => {
+    const duplicateReasons: string[] = [];
+    if (dupInfo?.hasDuplicatePhone) duplicateReasons.push('No. WA sama');
+    if (dupInfo?.hasDuplicateName) duplicateReasons.push('Nama sama');
+    else if (dupInfo?.hasSimilarName) duplicateReasons.push('Nama mirip');
+    if (dupInfo?.hasDuplicateAddress) duplicateReasons.push('Alamat sama');
+
+    return (
+      <tr className="hover:bg-slate-50/70 align-top">
+        <td className="py-3.5 px-4 min-w-[180px]">
+          <button
+            type="button"
+            onClick={() => onOpenDetail(item)}
+            className="text-left font-semibold text-[#0F3D4C] hover:underline focus:outline-none"
+          >
+            {item.customerName}
+          </button>
+          <div className="font-mono tabular-nums text-slate-600 mt-0.5">
+            {item.customerPhone}
+          </div>
+          {duplicateReasons.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onOpenDetail(item)}
+              className="text-left text-[11px] font-medium text-amber-700 hover:underline mt-1 block"
+            >
+              Indikasi duplikat · {duplicateReasons.join(' · ')}
+            </button>
+          )}
+        </td>
+        <td className="py-3.5 px-4 min-w-[260px] max-w-md">
+          <div className="text-slate-700 leading-relaxed">{item.address}</div>
+          {item.notes && (
+            <div className="text-[11px] text-slate-500 mt-1">
+              Catatan: {item.notes}
+            </div>
+          )}
+        </td>
+        <td className="py-3.5 px-4 font-mono tabular-nums text-[11px] text-slate-500 whitespace-nowrap">
+          <div>
+            {item.lat.toFixed(5)}, {item.lng.toFixed(5)}
+          </div>
+          {isDefaultCenterCoords(item.lat, item.lng) && (
+            <div className="font-sans text-[11px] text-slate-400 mt-0.5">
+              Titik default kota
+            </div>
+          )}
+        </td>
+        <td className="py-3.5 px-4 whitespace-nowrap text-slate-600">
+          <div className="font-semibold text-slate-900 tabular-nums">
+            {item.usageCount}x pickup
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            {item.lastTicketCode ? (
+              <span className="font-mono">{item.lastTicketCode}</span>
+            ) : (
+              'Manual'
+            )}
+            <span aria-hidden="true"> · </span>
+            <span>{formatDateTime(item.lastPickupAt || item.updatedAt)}</span>
+          </div>
+        </td>
+        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+          <div className="inline-flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenDetail(item)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F3D4C] hover:bg-slate-100 whitespace-nowrap shrink-0"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              Detail
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenEdit(item)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              Edit
+            </button>
+            <button
+              type="button"
+              onClick={() => onRequestDelete(item)}
+              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-[#C83232] hover:bg-red-50 whitespace-nowrap shrink-0"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Hapus
+            </button>
+          </div>
+        </td>
+      </tr>
+    );
+  }
+);
+CustomerTableRow.displayName = 'CustomerTableRow';
+
 export const CustomerDirectoryWorkspace: React.FC<CustomerDirectoryWorkspaceProps> = ({
   currentUser,
   savedCustomers,
+  hasMoreCustomers = false,
+  onLoadMoreCustomers,
   onNotify,
 }) => {
   const isAllowed = canManageCustomerDirectory(currentUser.role);
   const canMerge = canMergeCustomerDuplicates(currentUser.role);
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearch = useDebouncedValue(searchQuery, 300);
   const [sortBy, setSortBy] = useState<SortOption>('most_used');
   const [frequencyFilter, setFrequencyFilter] = useState<FrequencyFilter>('all');
   const [conditionFilter, setConditionFilter] = useState<DataConditionFilter>('all');
+  const [currentPage, setCurrentPage] = useState(1);
 
   const [detailTargetId, setDetailTargetId] = useState<string | null>(null);
   const [selectedDuplicateIds, setSelectedDuplicateIds] = useState<string[]>([]);
@@ -426,7 +549,7 @@ export const CustomerDirectoryWorkspace: React.FC<CustomerDirectoryWorkspaceProp
   }, [detailTarget, selectedDuplicates]);
 
   const filteredCustomers = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
 
     const filtered = savedCustomers.filter((c) => {
       if (q) {
@@ -494,7 +617,16 @@ export const CustomerDirectoryWorkspace: React.FC<CustomerDirectoryWorkspaceProp
         }
       }
     });
-  }, [savedCustomers, searchQuery, frequencyFilter, conditionFilter, sortBy, duplicateAnalysis]);
+  }, [savedCustomers, debouncedSearch, frequencyFilter, conditionFilter, sortBy, duplicateAnalysis]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedSearch, frequencyFilter, conditionFilter, sortBy]);
+
+  const pagedCustomers = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredCustomers.slice(start, start + PAGE_SIZE);
+  }, [filteredCustomers, currentPage]);
 
   const hasActiveControls =
     searchQuery.trim() !== '' ||
@@ -522,7 +654,7 @@ export const CustomerDirectoryWorkspace: React.FC<CustomerDirectoryWorkspaceProp
     );
   }
 
-  const openDetailModal = (customer: SavedCustomer) => {
+  const openDetailModal = useCallback((customer: SavedCustomer) => {
     setDetailTargetId(customer.id);
     setSelectedDuplicateIds([]);
     setManualSearchQuery('');
@@ -532,7 +664,7 @@ export const CustomerDirectoryWorkspace: React.FC<CustomerDirectoryWorkspaceProp
     setMergeNotesOption(true);
     setConfirmMergeStep(false);
     setMergeError('');
-  };
+  }, []);
 
   const closeDetailModal = () => {
     if (merging) return;
@@ -601,7 +733,7 @@ export const CustomerDirectoryWorkspace: React.FC<CustomerDirectoryWorkspaceProp
     }
   };
 
-  const openEditModal = (customer: SavedCustomer) => {
+  const openEditModal = useCallback((customer: SavedCustomer) => {
     setEditTarget(customer);
     setEditName(customer.customerName);
     setEditPhone(customer.customerPhone);
@@ -610,7 +742,12 @@ export const CustomerDirectoryWorkspace: React.FC<CustomerDirectoryWorkspaceProp
     setEditCoords({ lat: customer.lat, lng: customer.lng });
     setShowMapPicker(false);
     setEditError('');
-  };
+  }, []);
+
+  const handleRequestDelete = useCallback((customer: SavedCustomer) => {
+    setDeleteTarget(customer);
+    setDeleteError('');
+  }, []);
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -827,105 +964,27 @@ export const CustomerDirectoryWorkspace: React.FC<CustomerDirectoryWorkspaceProp
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {filteredCustomers.map((item) => {
-                  const dupInfo = duplicateAnalysis.byId.get(item.id);
-                  const duplicateReasons: string[] = [];
-                  if (dupInfo?.hasDuplicatePhone) duplicateReasons.push('No. WA sama');
-                  if (dupInfo?.hasDuplicateName) duplicateReasons.push('Nama sama');
-                  else if (dupInfo?.hasSimilarName) duplicateReasons.push('Nama mirip');
-                  if (dupInfo?.hasDuplicateAddress) duplicateReasons.push('Alamat sama');
-
-                  return (
-                    <tr key={item.id} className="hover:bg-slate-50/70 align-top">
-                      <td className="py-3.5 px-4 min-w-[180px]">
-                        <button
-                          type="button"
-                          onClick={() => openDetailModal(item)}
-                          className="text-left font-semibold text-[#0F3D4C] hover:underline focus:outline-none"
-                        >
-                          {item.customerName}
-                        </button>
-                        <div className="font-mono tabular-nums text-slate-600 mt-0.5">
-                          {item.customerPhone}
-                        </div>
-                        {duplicateReasons.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => openDetailModal(item)}
-                            className="text-left text-[11px] font-medium text-amber-700 hover:underline mt-1 block"
-                          >
-                            Indikasi duplikat · {duplicateReasons.join(' · ')}
-                          </button>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4 min-w-[260px] max-w-md">
-                        <div className="text-slate-700 leading-relaxed">{item.address}</div>
-                        {item.notes && (
-                          <div className="text-[11px] text-slate-500 mt-1">
-                            Catatan: {item.notes}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4 font-mono tabular-nums text-[11px] text-slate-500 whitespace-nowrap">
-                        <div>
-                          {item.lat.toFixed(5)}, {item.lng.toFixed(5)}
-                        </div>
-                        {isDefaultCenterCoords(item.lat, item.lng) && (
-                          <div className="font-sans text-[11px] text-slate-400 mt-0.5">
-                            Titik default kota
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap text-slate-600">
-                        <div className="font-semibold text-slate-900 tabular-nums">
-                          {item.usageCount}x pickup
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          {item.lastTicketCode ? (
-                            <span className="font-mono">{item.lastTicketCode}</span>
-                          ) : (
-                            'Manual'
-                          )}
-                          <span aria-hidden="true"> · </span>
-                          <span>{formatDateTime(item.lastPickupAt || item.updatedAt)}</span>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => openDetailModal(item)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F3D4C] hover:bg-slate-100 whitespace-nowrap shrink-0"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            Detail
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(item)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDeleteTarget(item);
-                              setDeleteError('');
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-[#C83232] hover:bg-red-50 whitespace-nowrap shrink-0"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Hapus
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {pagedCustomers.map((item) => (
+                  <CustomerTableRow
+                    key={item.id}
+                    customer={item}
+                    dupInfo={duplicateAnalysis.byId.get(item.id)}
+                    onOpenDetail={openDetailModal}
+                    onOpenEdit={openEditModal}
+                    onRequestDelete={handleRequestDelete}
+                  />
+                ))}
               </tbody>
             </table>
+            <PaginationBar
+              currentPage={currentPage}
+              pageSize={PAGE_SIZE}
+              totalItems={filteredCustomers.length}
+              onPageChange={setCurrentPage}
+              hasMoreServer={hasMoreCustomers}
+              onLoadMoreServer={onLoadMoreCustomers}
+              itemLabel="pelanggan"
+            />
           </div>
         )}
       </div>
@@ -1030,7 +1089,7 @@ export const CustomerDirectoryWorkspace: React.FC<CustomerDirectoryWorkspaceProp
                 </div>
                 {showMapPicker && (
                   <div className="mt-2">
-                    <LiveSalatigaMap
+                    <LazySalatigaMap
                       pickerMode
                       pickedCoords={editCoords}
                       onPickCoords={setEditCoords}

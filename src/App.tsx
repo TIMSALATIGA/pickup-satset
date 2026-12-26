@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
@@ -36,21 +36,49 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { AdminMonitorWorkspace } from './components/AdminMonitorWorkspace';
-import { AtasanDashboard } from './components/AtasanDashboard';
-import { CSWorkspace } from './components/CSWorkspace';
-import { ComplaintsWorkspace } from './components/ComplaintsWorkspace';
-import { CourierMobilePWA } from './components/CourierMobilePWA';
-import { CustomerDirectoryWorkspace } from './components/CustomerDirectoryWorkspace';
-import { EditPickupModal } from './components/EditPickupModal';
 import { NotificationCenter } from './components/NotificationCenter';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { PickupDetailModal } from './components/PickupDetailModal';
-import { PickupListWorkspace } from './components/PickupListWorkspace';
-import { ReturWorkspace } from './components/ReturWorkspace';
-import { SuperadminWorkspace } from './components/SuperadminWorkspace';
+import { SWUpdateToast } from './components/SWUpdateToast';
+import { ModalSkeleton, WorkspaceSkeleton } from './components/WorkspaceSkeleton';
+import { usePageVisibility } from './hooks/usePageVisibility';
 import { OperationType, auth, db, googleProvider, handleFirestoreError } from './firebase';
+
+const AdminMonitorWorkspace = lazy(() =>
+  import('./components/AdminMonitorWorkspace').then((m) => ({ default: m.AdminMonitorWorkspace }))
+);
+const AtasanDashboard = lazy(() =>
+  import('./components/AtasanDashboard').then((m) => ({ default: m.AtasanDashboard }))
+);
+const CSWorkspace = lazy(() =>
+  import('./components/CSWorkspace').then((m) => ({ default: m.CSWorkspace }))
+);
+const ComplaintsWorkspace = lazy(() =>
+  import('./components/ComplaintsWorkspace').then((m) => ({ default: m.ComplaintsWorkspace }))
+);
+const CourierMobilePWA = lazy(() =>
+  import('./components/CourierMobilePWA').then((m) => ({ default: m.CourierMobilePWA }))
+);
+const CustomerDirectoryWorkspace = lazy(() =>
+  import('./components/CustomerDirectoryWorkspace').then((m) => ({
+    default: m.CustomerDirectoryWorkspace,
+  }))
+);
+const EditPickupModal = lazy(() =>
+  import('./components/EditPickupModal').then((m) => ({ default: m.EditPickupModal }))
+);
+const PickupDetailModal = lazy(() =>
+  import('./components/PickupDetailModal').then((m) => ({ default: m.PickupDetailModal }))
+);
+const PickupListWorkspace = lazy(() =>
+  import('./components/PickupListWorkspace').then((m) => ({ default: m.PickupListWorkspace }))
+);
+const ReturWorkspace = lazy(() =>
+  import('./components/ReturWorkspace').then((m) => ({ default: m.ReturWorkspace }))
+);
+const SuperadminWorkspace = lazy(() =>
+  import('./components/SuperadminWorkspace').then((m) => ({ default: m.SuperadminWorkspace }))
+);
 import {
   mapCourierLocation,
   mapNotification,
@@ -146,14 +174,37 @@ export default function App() {
     visible: boolean;
   }>({ top: 0, height: 40, visible: false });
 
+  const isPageVisible = usePageVisibility();
+
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
   const [pickups, setPickups] = useState<PickupRequest[]>([]);
+  const [pickupsLimit, setPickupsLimit] = useState(100);
+  const [hasMorePickups, setHasMorePickups] = useState(false);
+
   const [savedCustomers, setSavedCustomers] = useState<SavedCustomer[]>([]);
+  const [customersLimit, setCustomersLimit] = useState(200);
+  const [hasMoreCustomers, setHasMoreCustomers] = useState(false);
+
   const [undeliveryItems, setUndeliveryItems] = useState<UndeliveryItem[]>([]);
+  const [undeliveryLimit, setUndeliveryLimit] = useState(300);
+  const [hasMoreUndelivery, setHasMoreUndelivery] = useState(false);
+
   const [returSellers, setReturSellers] = useState<ReturMasterOption[]>([]);
   const [returReasons, setReturReasons] = useState<ReturMasterOption[]>([]);
   const [courierLocations, setCourierLocations] = useState<CourierLocation[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+
+  const handleLoadMorePickups = useCallback(() => {
+    setPickupsLimit((prev) => prev + 50);
+  }, []);
+
+  const handleLoadMoreCustomers = useCallback(() => {
+    setCustomersLimit((prev) => prev + 100);
+  }, []);
+
+  const handleLoadMoreUndelivery = useCallback(() => {
+    setUndeliveryLimit((prev) => prev + 100);
+  }, []);
 
   const [selectedPickup, setSelectedPickup] = useState<PickupRequest | null>(null);
   const [editTarget, setEditTarget] = useState<PickupRequest | null>(null);
@@ -202,9 +253,9 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Real-time Firestore listeners gated on authReady + active profile
+  // Core real-time Firestore listeners (paused when tab is in background)
   useEffect(() => {
-    if (!authReady || authStatus !== 'ready' || !profile) return;
+    if (!authReady || authStatus !== 'ready' || !profile || !isPageVisible) return;
 
     const uid = profile.uid;
     const role = profile.role;
@@ -251,7 +302,7 @@ export default function App() {
       )
     );
 
-    // 1. Pickups listener
+    // 1. Pickups listener (bounded + server pagination via pickupsLimit)
     if (isFieldAgent) {
       const courierKeys = Array.from(
         new Set(
@@ -265,7 +316,7 @@ export default function App() {
       const qPickups = query(
         collection(db, 'pickups'),
         where('assignedCourierId', 'in', courierKeys),
-        limit(80)
+        limit(50)
       );
       unsubs.push(
         onSnapshot(
@@ -277,6 +328,7 @@ export default function App() {
                 (a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0)
               );
             setPickups(list);
+            setHasMorePickups(false);
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'pickups')
         )
@@ -285,35 +337,22 @@ export default function App() {
       const qPickups = query(
         collection(db, 'pickups'),
         orderBy('createdAt', 'desc'),
-        limit(120)
+        limit(pickupsLimit)
       );
       unsubs.push(
         onSnapshot(
           qPickups,
           (snap) => {
             setPickups(snap.docs.map((d) => mapPickup(d.id, d.data())));
+            setHasMorePickups(snap.size >= pickupsLimit);
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'pickups')
         )
       );
     }
 
-    // 2. Staff Accounts (for CS, Admin, Atasan, Superadmin) or own invite lookup for legacy field agents
-    if (!isFieldAgent) {
-      const qStaff = query(collection(db, 'staff_accounts'), limit(100));
-      unsubs.push(
-        onSnapshot(
-          qStaff,
-          (snap) => {
-            const list = snap.docs
-              .map((d) => mapStaffAccount(d.id, d.data()))
-              .sort((a, b) => a.displayName.localeCompare(b.displayName));
-            setStaffAccounts(list);
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'staff_accounts')
-        )
-      );
-    } else if (profile.email) {
+    // 2. Legacy field agent own invite lookup
+    if (isFieldAgent && profile.email) {
       const qOwnStaff = query(
         collection(db, 'staff_accounts'),
         where('email', '==', profile.email.toLowerCase()),
@@ -348,36 +387,7 @@ export default function App() {
       );
     }
 
-    // 3. Courier Live Locations
-    if (isFieldAgent) {
-      const qLoc = query(
-        collection(db, 'courier_locations'),
-        where('courierId', '==', uid),
-        limit(1)
-      );
-      unsubs.push(
-        onSnapshot(
-          qLoc,
-          (snap) => {
-            setCourierLocations(snap.docs.map((d) => mapCourierLocation(d.id, d.data())));
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'courier_locations')
-        )
-      );
-    } else {
-      const qLoc = query(collection(db, 'courier_locations'), limit(50));
-      unsubs.push(
-        onSnapshot(
-          qLoc,
-          (snap) => {
-            setCourierLocations(snap.docs.map((d) => mapCourierLocation(d.id, d.data())));
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'courier_locations')
-        )
-      );
-    }
-
-    // 4. Real-time Notifications
+    // 3. Real-time Notifications
     const targetIds = Array.from(
       new Set([
         uid,
@@ -407,61 +417,129 @@ export default function App() {
       )
     );
 
-    // 5. Saved Customers Directory (office roles only; kurir/driver isolated for PII)
-    if (!isFieldAgent) {
-      const qCustomers = query(collection(db, 'saved_customers'), limit(300));
-      unsubs.push(
-        onSnapshot(
-          qCustomers,
-          (snap) => {
-            const list = snap.docs
-              .map((d) => mapSavedCustomer(d.id, d.data()))
-              .sort((a, b) => {
-                if (b.usageCount !== a.usageCount) return b.usageCount - a.usageCount;
-                const bTime = b.updatedAt?.getTime() || b.lastPickupAt?.getTime() || 0;
-                const aTime = a.updatedAt?.getTime() || a.lastPickupAt?.getTime() || 0;
-                return bTime - aTime;
-              });
-            setSavedCustomers(list);
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'saved_customers')
-        )
-      );
-    } else {
-      setSavedCustomers([]);
-    }
-
-    // 6. Undelivery & Exception Control (office roles only; kurir/driver isolated)
-    if (!isFieldAgent) {
-      const qUndelivery = query(
-        collection(db, 'undelivery_items'),
-        orderBy('updatedAt', 'desc'),
-        limit(1500)
-      );
-      unsubs.push(
-        onSnapshot(
-          qUndelivery,
-          (snap) => {
-            setUndeliveryItems(snap.docs.map((d) => mapUndeliveryItem(d.id, d.data())));
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'undelivery_items')
-        )
-      );
-    } else {
-      setUndeliveryItems([]);
-    }
-
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [authReady, authStatus, profile, legacyStaffIds]);
+  }, [authReady, authStatus, profile, legacyStaffIds, isPageVisible, pickupsLimit]);
 
-  // 7. Serah Terima Paket Retur master lists (lazy-subscribed only when Retur tab is open)
+  // 4. Staff Accounts (office roles only, when viewing tabs that consume staff list)
+  useEffect(() => {
+    if (!authReady || authStatus !== 'ready' || !profile || !isPageVisible) return;
+    if (isFieldAgentRole(profile.role)) return;
+    const needsStaff =
+      activeView === 'cs' ||
+      activeView === 'pickup_list' ||
+      activeView === 'admin' ||
+      activeView === 'atasan' ||
+      activeView === 'superadmin';
+    if (!needsStaff) return;
+
+    const qStaff = query(collection(db, 'staff_accounts'), limit(100));
+    return onSnapshot(
+      qStaff,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapStaffAccount(d.id, d.data()))
+          .sort((a, b) => a.displayName.localeCompare(b.displayName));
+        setStaffAccounts(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'staff_accounts')
+    );
+  }, [authReady, authStatus, profile, activeView, isPageVisible]);
+
+  // 5. Courier Live Locations (gated to views that display/track GPS)
+  useEffect(() => {
+    if (!authReady || authStatus !== 'ready' || !profile || !isPageVisible) return;
+    const isFieldAgent = isFieldAgentRole(profile.role);
+
+    if (isFieldAgent || activeView === 'kurir') {
+      const qLoc = query(
+        collection(db, 'courier_locations'),
+        where('courierId', '==', profile.uid),
+        limit(1)
+      );
+      return onSnapshot(
+        qLoc,
+        (snap) => {
+          setCourierLocations(snap.docs.map((d) => mapCourierLocation(d.id, d.data())));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'courier_locations')
+      );
+    }
+
+    if (activeView !== 'admin' && activeView !== 'atasan') return;
+
+    const qLoc = query(collection(db, 'courier_locations'), limit(50));
+    return onSnapshot(
+      qLoc,
+      (snap) => {
+        setCourierLocations(snap.docs.map((d) => mapCourierLocation(d.id, d.data())));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'courier_locations')
+    );
+  }, [authReady, authStatus, profile, activeView, isPageVisible]);
+
+  // 6. Saved Customers Directory (office roles only, lazy-subscribed on cs/customers tabs)
+  useEffect(() => {
+    if (!authReady || authStatus !== 'ready' || !profile) return;
+    if (isFieldAgentRole(profile.role)) {
+      setSavedCustomers([]);
+      setHasMoreCustomers(false);
+      return;
+    }
+    if (!isPageVisible || (activeView !== 'cs' && activeView !== 'customers')) return;
+
+    const qCustomers = query(collection(db, 'saved_customers'), limit(customersLimit));
+    return onSnapshot(
+      qCustomers,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapSavedCustomer(d.id, d.data()))
+          .sort((a, b) => {
+            if (b.usageCount !== a.usageCount) return b.usageCount - a.usageCount;
+            const bTime = b.updatedAt?.getTime() || b.lastPickupAt?.getTime() || 0;
+            const aTime = a.updatedAt?.getTime() || a.lastPickupAt?.getTime() || 0;
+            return bTime - aTime;
+          });
+        setSavedCustomers(list);
+        setHasMoreCustomers(snap.size >= customersLimit);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'saved_customers')
+    );
+  }, [authReady, authStatus, profile, activeView, isPageVisible, customersLimit]);
+
+  // 7. Undelivery & Exception Control (office roles only, lazy-subscribed when Complaints tab is open)
+  useEffect(() => {
+    if (!authReady || authStatus !== 'ready' || !profile) return;
+    if (isFieldAgentRole(profile.role)) {
+      setUndeliveryItems([]);
+      setHasMoreUndelivery(false);
+      return;
+    }
+    if (!isPageVisible || activeView !== 'complaints') return;
+
+    const qUndelivery = query(
+      collection(db, 'undelivery_items'),
+      orderBy('updatedAt', 'desc'),
+      limit(undeliveryLimit)
+    );
+    return onSnapshot(
+      qUndelivery,
+      (snap) => {
+        setUndeliveryItems(snap.docs.map((d) => mapUndeliveryItem(d.id, d.data())));
+        setHasMoreUndelivery(snap.size >= undeliveryLimit);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'undelivery_items')
+    );
+  }, [authReady, authStatus, profile, activeView, isPageVisible, undeliveryLimit]);
+
+  // 8. Serah Terima Paket Retur master lists (lazy-subscribed only when Retur tab is open & visible)
   useEffect(() => {
     if (
       !authReady ||
       authStatus !== 'ready' ||
       !profile ||
+      !isPageVisible ||
       activeView !== 'retur' ||
       !canAccessReturFeature(profile.role)
     ) {
@@ -496,7 +574,7 @@ export default function App() {
       unsubSellers();
       unsubReasons();
     };
-  }, [authReady, authStatus, profile, activeView]);
+  }, [authReady, authStatus, profile, activeView, isPageVisible]);
 
   const courierIdentityKeys = useMemo(() => {
     if (!profile) return [];
@@ -1248,160 +1326,179 @@ export default function App() {
 
           <main className="ui-page-enter flex-1 p-4 lg:p-8 max-w-[1440px] w-full mx-auto print:p-0 print:max-w-none">
             <div key={activeView} className="ui-tab-enter">
-            {activeView === 'cs' && (
-              <CSWorkspace
-                currentUser={profile}
-                pickups={pickups}
-                couriers={staffAccounts}
-                savedCustomers={savedCustomers}
-                activeTaskCountByCourier={activeTaskCountByCourier}
-                onSelectPickup={setSelectedPickup}
-                onRequestEdit={setEditTarget}
-                onOpenCustomerDirectory={
-                  canManageCustomerDirectory(profile.role)
-                    ? () => setActiveView('customers')
-                    : undefined
-                }
-              />
-            )}
+              <Suspense fallback={<WorkspaceSkeleton />}>
+                {activeView === 'cs' && (
+                  <CSWorkspace
+                    currentUser={profile}
+                    pickups={pickups}
+                    couriers={staffAccounts}
+                    savedCustomers={savedCustomers}
+                    activeTaskCountByCourier={activeTaskCountByCourier}
+                    hasMorePickups={hasMorePickups}
+                    onLoadMorePickups={handleLoadMorePickups}
+                    onSelectPickup={setSelectedPickup}
+                    onRequestEdit={setEditTarget}
+                    onOpenCustomerDirectory={
+                      canManageCustomerDirectory(profile.role)
+                        ? () => setActiveView('customers')
+                        : undefined
+                    }
+                  />
+                )}
 
-            {activeView === 'pickup_list' &&
-              (profile.role === 'superadmin' ||
-                profile.role === 'atasan' ||
-                profile.role === 'admin' ||
-                profile.role === 'cs') && (
-                <PickupListWorkspace
-                  currentUser={profile}
-                  pickups={pickups}
-                  couriers={staffAccounts}
-                  onSelectPickup={setSelectedPickup}
-                  onOpenCreateOrder={() => setActiveView('cs')}
-                />
-              )}
+                {activeView === 'pickup_list' &&
+                  (profile.role === 'superadmin' ||
+                    profile.role === 'atasan' ||
+                    profile.role === 'admin' ||
+                    profile.role === 'cs') && (
+                    <PickupListWorkspace
+                      currentUser={profile}
+                      pickups={pickups}
+                      couriers={staffAccounts}
+                      hasMorePickups={hasMorePickups}
+                      onLoadMorePickups={handleLoadMorePickups}
+                      onSelectPickup={setSelectedPickup}
+                      onOpenCreateOrder={() => setActiveView('cs')}
+                    />
+                  )}
 
-            {activeView === 'complaints' && canManagePickups && (
-              <ComplaintsWorkspace
-                currentUser={profile}
-                items={undeliveryItems}
-                onNotify={showToast}
-              />
-            )}
+                {activeView === 'complaints' && canManagePickups && (
+                  <ComplaintsWorkspace
+                    currentUser={profile}
+                    items={undeliveryItems}
+                    hasMoreItems={hasMoreUndelivery}
+                    onLoadMoreItems={handleLoadMoreUndelivery}
+                    onNotify={showToast}
+                  />
+                )}
 
-            {activeView === 'retur' && canAccessReturFeature(profile.role) && (
-              <ReturWorkspace
-                currentUser={profile}
-                returSellers={returSellers}
-                returReasons={returReasons}
-                onNotify={showToast}
-              />
-            )}
+                {activeView === 'retur' && canAccessReturFeature(profile.role) && (
+                  <ReturWorkspace
+                    currentUser={profile}
+                    returSellers={returSellers}
+                    returReasons={returReasons}
+                    onNotify={showToast}
+                  />
+                )}
 
-            {activeView === 'customers' && canManageCustomerDirectory(profile.role) && (
-              <CustomerDirectoryWorkspace
-                currentUser={profile}
-                savedCustomers={savedCustomers}
-                onNotify={showToast}
-              />
-            )}
+                {activeView === 'customers' && canManageCustomerDirectory(profile.role) && (
+                  <CustomerDirectoryWorkspace
+                    currentUser={profile}
+                    savedCustomers={savedCustomers}
+                    hasMoreCustomers={hasMoreCustomers}
+                    onLoadMoreCustomers={handleLoadMoreCustomers}
+                    onNotify={showToast}
+                  />
+                )}
 
-            {activeView === 'kurir' && (
-              <CourierMobilePWA
-                currentUser={profile}
-                courierIdentityKeys={courierIdentityKeys}
-                pickups={pickups}
-                courierLocations={courierLocations}
-                onSelectPickup={setSelectedPickup}
-              />
-            )}
+                {activeView === 'kurir' && (
+                  <CourierMobilePWA
+                    currentUser={profile}
+                    courierIdentityKeys={courierIdentityKeys}
+                    pickups={pickups}
+                    courierLocations={courierLocations}
+                    onSelectPickup={setSelectedPickup}
+                  />
+                )}
 
-            {activeView === 'admin' && (
-              <AdminMonitorWorkspace
-                pickups={pickups}
-                couriers={staffAccounts}
-                courierLocations={courierLocations}
-                onSelectPickup={setSelectedPickup}
-                onRequestEdit={setEditTarget}
-                onRequestReopen={
-                  canReopenFailedPickups(profile.role)
-                    ? (p) => {
-                        setReopenError('');
-                        setReopenTarget(p);
-                      }
-                    : undefined
-                }
-              />
-            )}
+                {activeView === 'admin' && (
+                  <AdminMonitorWorkspace
+                    pickups={pickups}
+                    couriers={staffAccounts}
+                    courierLocations={courierLocations}
+                    hasMorePickups={hasMorePickups}
+                    onLoadMorePickups={handleLoadMorePickups}
+                    onSelectPickup={setSelectedPickup}
+                    onRequestEdit={setEditTarget}
+                    onRequestReopen={
+                      canReopenFailedPickups(profile.role)
+                        ? (p) => {
+                            setReopenError('');
+                            setReopenTarget(p);
+                          }
+                        : undefined
+                    }
+                  />
+                )}
 
-            {activeView === 'atasan' && (
-              <AtasanDashboard
-                pickups={pickups}
-                couriers={staffAccounts}
-                courierLocations={courierLocations}
-                onSelectPickup={setSelectedPickup}
-                onRequestEdit={canManagePickups ? setEditTarget : undefined}
-                onRequestReopen={
-                  canReopenFailedPickups(profile.role)
-                    ? (p) => {
-                        setReopenError('');
-                        setReopenTarget(p);
-                      }
-                    : undefined
-                }
-                onOpenCreateOrder={
-                  canManagePickups ? () => setActiveView('cs') : undefined
-                }
-              />
-            )}
+                {activeView === 'atasan' && (
+                  <AtasanDashboard
+                    pickups={pickups}
+                    couriers={staffAccounts}
+                    courierLocations={courierLocations}
+                    hasMorePickups={hasMorePickups}
+                    onLoadMorePickups={handleLoadMorePickups}
+                    onSelectPickup={setSelectedPickup}
+                    onRequestEdit={canManagePickups ? setEditTarget : undefined}
+                    onRequestReopen={
+                      canReopenFailedPickups(profile.role)
+                        ? (p) => {
+                            setReopenError('');
+                            setReopenTarget(p);
+                          }
+                        : undefined
+                    }
+                    onOpenCreateOrder={
+                      canManagePickups ? () => setActiveView('cs') : undefined
+                    }
+                  />
+                )}
 
-            {activeView === 'superadmin' && (
-              <SuperadminWorkspace
-                currentUser={profile}
-                staffAccounts={staffAccounts}
-              />
-            )}
+                {activeView === 'superadmin' && (
+                  <SuperadminWorkspace
+                    currentUser={profile}
+                    staffAccounts={staffAccounts}
+                  />
+                )}
+              </Suspense>
             </div>
           </main>
         </div>
       </div>
 
       <OfflineIndicator />
+      <SWUpdateToast />
 
       {activeSelectedPickup && (
-        <PickupDetailModal
-          pickup={activeSelectedPickup}
-          currentUser={profile}
-          courierIdentityKeys={courierIdentityKeys}
-          requireShiftStartLocked={Boolean(
-            (isFieldAgentRole(profile.role) || activeView === 'kurir') && !isCourierShiftStarted
-          )}
-          onClose={() => setSelectedPickup(null)}
-          onSuccess={(msg) => {
-            showToast(msg);
-            setSelectedPickup(null);
-          }}
-          onEdit={
-            canManagePickups &&
-            (profile.role === 'atasan' ||
-              profile.role === 'admin' ||
-              profile.role === 'superadmin' ||
-              (activeSelectedPickup.status !== 'picked_up' &&
-                activeSelectedPickup.status !== 'failed'))
-              ? () => {
-                  setEditTarget(activeSelectedPickup);
-                  setSelectedPickup(null);
-                }
-              : undefined
-          }
-        />
+        <Suspense fallback={<ModalSkeleton />}>
+          <PickupDetailModal
+            pickup={activeSelectedPickup}
+            currentUser={profile}
+            courierIdentityKeys={courierIdentityKeys}
+            requireShiftStartLocked={Boolean(
+              (isFieldAgentRole(profile.role) || activeView === 'kurir') && !isCourierShiftStarted
+            )}
+            onClose={() => setSelectedPickup(null)}
+            onSuccess={(msg) => {
+              showToast(msg);
+              setSelectedPickup(null);
+            }}
+            onEdit={
+              canManagePickups &&
+              (profile.role === 'atasan' ||
+                profile.role === 'admin' ||
+                profile.role === 'superadmin' ||
+                (activeSelectedPickup.status !== 'picked_up' &&
+                  activeSelectedPickup.status !== 'failed'))
+                ? () => {
+                    setEditTarget(activeSelectedPickup);
+                    setSelectedPickup(null);
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
       )}
 
       {editTarget && (
-        <EditPickupModal
-          pickup={editTarget}
-          actor={profile}
-          onClose={() => setEditTarget(null)}
-          onSuccess={showToast}
-        />
+        <Suspense fallback={<ModalSkeleton />}>
+          <EditPickupModal
+            pickup={editTarget}
+            actor={profile}
+            onClose={() => setEditTarget(null)}
+            onSuccess={showToast}
+          />
+        </Suspense>
       )}
 
       {reopenTarget && (

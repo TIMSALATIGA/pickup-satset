@@ -1,4 +1,4 @@
-import writeXlsxFile, { type Cell, type Row } from 'write-excel-file/browser';
+import type { Cell, Row } from 'write-excel-file/browser';
 
 function cleanXmlString(raw: string): string {
   // Strip invalid XML 1.0 control characters while preserving tab/newline/carriage return
@@ -87,6 +87,7 @@ function buildSheetMatrix(options: ExcelExportOptions): {
 }
 
 export async function buildExcelXlsxBlob(options: ExcelExportOptions): Promise<Blob> {
+  const { default: writeXlsxFile } = await import('write-excel-file/browser');
   const { sheetData, colWidths, safeSheetName } = buildSheetMatrix(options);
   return writeXlsxFile(
     sheetData,

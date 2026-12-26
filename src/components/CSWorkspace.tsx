@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookUser,
@@ -12,6 +12,7 @@ import {
   Send,
   X,
 } from 'lucide-react';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import {
   buildSavedCustomerDocId,
   createPickupRequest,
@@ -34,7 +35,93 @@ import {
   parseWhatsAppPickupText,
 } from '../utils/whatsappParser';
 import { copyTextToClipboard, formatPickupCopyText } from '../utils/pickupCopy';
-import { LiveSalatigaMap } from './LiveSalatigaMap';
+import { LazySalatigaMap } from './LazySalatigaMap';
+import { PaginationBar } from './PaginationBar';
+
+const PAGE_SIZE = 50;
+
+interface CSPickupRowProps {
+  pickup: PickupRequest;
+  isCopied: boolean;
+  onCopy: (pickup: PickupRequest) => void;
+  onEdit: (pickup: PickupRequest) => void;
+  onSelect: (pickup: PickupRequest) => void;
+}
+
+const CSPickupRow = memo<CSPickupRowProps>(({ pickup: p, isCopied, onCopy, onEdit, onSelect }) => {
+  const meta = STATUS_META[p.status];
+  const canEdit = p.status !== 'picked_up' && p.status !== 'failed';
+  return (
+    <div className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors">
+      <button type="button" onClick={() => onSelect(p)} className="text-left flex-1 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <span className="font-mono font-semibold text-slate-900 tabular-nums">
+            {p.ticketCode}
+          </span>
+          {p.district && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>Kec. {p.district}</span>
+            </>
+          )}
+          <span aria-hidden="true">·</span>
+          <span className={`font-semibold ${meta.textClass}`}>{meta.label}</span>
+        </div>
+        <div className="text-sm font-semibold text-slate-900 mt-0.5 truncate">
+          {p.customerName}
+        </div>
+        <div className="text-xs text-slate-500 truncate">
+          {p.address} · Kurir: {p.assignedCourierName}
+        </div>
+        <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+          Petugas Input:{' '}
+          <span className="font-medium text-slate-700">
+            {formatInputOperatorLabel(p.inputOperatorName)}
+          </span>
+        </div>
+        {p.areaMismatchNote && (
+          <div className="text-xs font-medium text-[#C83232] mt-1">
+            Bukan area: {p.areaMismatchNote}
+          </div>
+        )}
+      </button>
+
+      <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => onCopy(p)}
+          title="Salin info pickup sebagai teks"
+          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+            isCopied
+              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+          {isCopied ? 'Tersalin' : 'Salin'}
+        </button>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={() => onEdit(p)}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+          >
+            <Edit3 className="w-3.5 h-3.5" />
+            Edit
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => onSelect(p)}
+          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+        >
+          Detail
+        </button>
+      </div>
+    </div>
+  );
+});
+CSPickupRow.displayName = 'CSPickupRow';
 
 interface CSWorkspaceProps {
   currentUser: UserProfile;
@@ -42,6 +129,8 @@ interface CSWorkspaceProps {
   couriers: StaffAccount[];
   savedCustomers?: SavedCustomer[];
   activeTaskCountByCourier: Record<string, number>;
+  hasMorePickups?: boolean;
+  onLoadMorePickups?: () => void;
   onSelectPickup: (pickup: PickupRequest) => void;
   onRequestEdit: (pickup: PickupRequest) => void;
   onOpenCustomerDirectory?: () => void;
@@ -53,6 +142,8 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
   couriers,
   savedCustomers = [],
   activeTaskCountByCourier,
+  hasMorePickups = false,
+  onLoadMorePickups,
   onSelectPickup,
   onRequestEdit,
   onOpenCustomerDirectory,
@@ -93,17 +184,23 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
   const [copiedReply, setCopiedReply] = useState(false);
   const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
 
-  const handleCopyTask = async (pickup: PickupRequest) => {
+  const handleCopyTask = useCallback(async (pickup: PickupRequest) => {
     const ok = await copyTextToClipboard(formatPickupCopyText(pickup));
     if (!ok) return;
     setCopiedTaskId(pickup.id);
     window.setTimeout(() => {
       setCopiedTaskId((prev) => (prev === pickup.id ? null : prev));
     }, 2000);
-  };
+  }, []);
 
   const [statusFilter, setStatusFilter] = useState<'all' | 'mismatch' | PickupStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearch = useDebouncedValue(searchQuery, 300);
+  const [queuePage, setQueuePage] = useState(1);
+
+  useEffect(() => {
+    setQueuePage(1);
+  }, [debouncedSearch, statusFilter]);
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -375,7 +472,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
   );
 
   const filteredPickups = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return pickups.filter((p) => {
       if (statusFilter === 'mismatch' && p.status !== 'reassigned_needed') return false;
       if (
@@ -394,7 +491,12 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
         (p.inputOperatorName || '').toLowerCase().includes(q)
       );
     });
-  }, [pickups, statusFilter, searchQuery]);
+  }, [pickups, statusFilter, debouncedSearch]);
+
+  const pagedPickups = useMemo(() => {
+    const start = (queuePage - 1) * PAGE_SIZE;
+    return filteredPickups.slice(start, start + PAGE_SIZE);
+  }, [filteredPickups, queuePage]);
 
   return (
     <div className="space-y-6">
@@ -735,7 +837,7 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
               </div>
               {showMapPicker && (
                 <div className="mt-2">
-                  <LiveSalatigaMap
+                  <LazySalatigaMap
                     pickerMode
                     pickedCoords={coords}
                     onPickCoords={setCoords}
@@ -882,89 +984,27 @@ export const CSWorkspace: React.FC<CSWorkspaceProps> = ({
                   Belum ada data pickup pada filter ini.
                 </div>
               ) : (
-                filteredPickups.map((p) => {
-                  const meta = STATUS_META[p.status];
-                  const canEdit = p.status !== 'picked_up' && p.status !== 'failed';
-                  return (
-                    <div
-                      key={p.id}
-                      className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onSelectPickup(p)}
-                        className="text-left flex-1 min-w-0"
-                      >
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                          <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                            {p.ticketCode}
-                          </span>
-                          {p.district && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>Kec. {p.district}</span>
-                            </>
-                          )}
-                          <span aria-hidden="true">·</span>
-                          <span className={`font-semibold ${meta.textClass}`}>{meta.label}</span>
-                        </div>
-                        <div className="text-sm font-semibold text-slate-900 mt-0.5 truncate">
-                          {p.customerName}
-                        </div>
-                        <div className="text-xs text-slate-500 truncate">
-                          {p.address} · Kurir: {p.assignedCourierName}
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5 truncate">
-                          Petugas Input: <span className="font-medium text-slate-700">{formatInputOperatorLabel(p.inputOperatorName)}</span>
-                        </div>
-                        {p.areaMismatchNote && (
-                          <div className="text-xs font-medium text-[#C83232] mt-1">
-                            Bukan area: {p.areaMismatchNote}
-                          </div>
-                        )}
-                      </button>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleCopyTask(p)}
-                          title="Salin info pickup sebagai teks"
-                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                            copiedTaskId === p.id
-                              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                          }`}
-                        >
-                          {copiedTaskId === p.id ? (
-                            <Check className="w-3.5 h-3.5" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                          {copiedTaskId === p.id ? 'Tersalin' : 'Salin'}
-                        </button>
-                        {canEdit && (
-                          <button
-                            type="button"
-                            onClick={() => onRequestEdit(p)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            Edit
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onSelectPickup(p)}
-                          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                        >
-                          Detail
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
+                pagedPickups.map((p) => (
+                  <CSPickupRow
+                    key={p.id}
+                    pickup={p}
+                    isCopied={copiedTaskId === p.id}
+                    onCopy={handleCopyTask}
+                    onEdit={onRequestEdit}
+                    onSelect={onSelectPickup}
+                  />
+                ))
               )}
             </div>
+            <PaginationBar
+              currentPage={queuePage}
+              pageSize={PAGE_SIZE}
+              totalItems={filteredPickups.length}
+              onPageChange={setQueuePage}
+              hasMoreServer={hasMorePickups}
+              onLoadMoreServer={onLoadMorePickups}
+              itemLabel="tugas pickup"
+            />
           </div>
         </section>
       </div>

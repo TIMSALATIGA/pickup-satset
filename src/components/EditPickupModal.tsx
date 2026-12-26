@@ -7,7 +7,7 @@ import {
   UserProfile,
   formatInputOperatorLabel,
 } from '../types';
-import { LiveSalatigaMap } from './LiveSalatigaMap';
+import { LazySalatigaMap } from './LazySalatigaMap';
 
 interface EditPickupModalProps {
   pickup: PickupRequest;
@@ -178,7 +178,7 @@ export const EditPickupModal: React.FC<EditPickupModalProps> = ({
             </div>
             {showMap && (
               <div className="mt-2">
-                <LiveSalatigaMap
+                <LazySalatigaMap
                   pickerMode
                   pickedCoords={coords}
                   onPickCoords={setCoords}

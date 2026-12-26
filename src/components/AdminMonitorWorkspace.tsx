@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Camera,
   Check,
@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Search,
 } from 'lucide-react';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { getTodayDateKey } from '../services/firestoreService';
 import {
   CourierLocation,
@@ -21,12 +22,99 @@ import {
   formatInputOperatorLabel,
 } from '../types';
 import { copyTextToClipboard, formatPickupCopyText } from '../utils/pickupCopy';
-import { ProofImage } from './ProofImage';
+import { PaginationBar } from './PaginationBar';
+
+const PAGE_SIZE = 50;
+
+interface HistoryPickupRowProps {
+  pickup: PickupRequest;
+  isCopied: boolean;
+  onCopy: (pickup: PickupRequest) => void;
+  onEdit: (pickup: PickupRequest) => void;
+  onSelect: (pickup: PickupRequest) => void;
+  onReopen?: (pickup: PickupRequest) => void;
+}
+
+const HistoryPickupRow = memo<HistoryPickupRowProps>(
+  ({ pickup: p, isCopied, onCopy, onEdit, onSelect, onReopen }) => {
+    const meta = STATUS_META[p.status];
+    return (
+      <tr className="hover:bg-slate-50/70">
+        <td className="py-3 px-4 font-mono tabular-nums">
+          <div className="font-semibold text-slate-900">{p.ticketCode}</div>
+          <div className="text-[11px] text-slate-400">{p.dateKey}</div>
+        </td>
+        <td className="py-3 px-4">
+          <div className="font-semibold text-slate-900">{p.customerName}</div>
+          <div className="text-[11px] text-slate-500 max-w-xs truncate">{p.address}</div>
+        </td>
+        <td className="py-3 px-4 text-slate-700">
+          {p.district ? `Kec. ${p.district}` : '-'}
+        </td>
+        <td className="py-3 px-4 text-slate-700">
+          {formatInputOperatorLabel(p.inputOperatorName)}
+        </td>
+        <td className="py-3 px-4 text-slate-800">{p.assignedCourierName}</td>
+        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
+          {p.packageCount} / {p.estimatedWeightKg} kg
+        </td>
+        <td className="py-3 px-4">
+          <span className={`font-semibold ${meta.textClass}`}>{meta.label}</span>
+        </td>
+        <td className="py-3 px-4 text-right print:hidden">
+          <div className="inline-flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onCopy(p)}
+              title="Salin info pickup sebagai teks"
+              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                isCopied
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {isCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+              {isCopied ? 'Tersalin' : 'Salin'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onEdit(p)}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <Edit3 className="w-3 h-3" />
+              Edit
+            </button>
+            {onReopen && p.status === 'failed' && (
+              <button
+                type="button"
+                onClick={() => onReopen(p)}
+                className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Re-open
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onSelect(p)}
+              className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
+            >
+              Detail
+            </button>
+          </div>
+        </td>
+      </tr>
+    );
+  }
+);
+HistoryPickupRow.displayName = 'HistoryPickupRow';
 
 interface AdminMonitorWorkspaceProps {
   pickups: PickupRequest[];
   couriers: StaffAccount[];
   courierLocations: CourierLocation[];
+  hasMorePickups?: boolean;
+  onLoadMorePickups?: () => void;
   onSelectPickup: (pickup: PickupRequest) => void;
   onRequestEdit: (pickup: PickupRequest) => void;
   onRequestReopen?: (pickup: PickupRequest) => void;
@@ -36,6 +124,8 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
   pickups,
   couriers,
   courierLocations,
+  hasMorePickups = false,
+  onLoadMorePickups,
   onSelectPickup,
   onRequestEdit,
   onRequestReopen,
@@ -45,19 +135,27 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
   const [showAllDates, setShowAllDates] = useState(true);
   const [courierFilter, setCourierFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [proofsPage, setProofsPage] = useState(1);
   const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
 
-  const handleCopyTask = async (pickup: PickupRequest) => {
+  useEffect(() => {
+    setHistoryPage(1);
+    setProofsPage(1);
+  }, [debouncedSearch, dateFilter, showAllDates, courierFilter]);
+
+  const handleCopyTask = useCallback(async (pickup: PickupRequest) => {
     const ok = await copyTextToClipboard(formatPickupCopyText(pickup));
     if (!ok) return;
     setCopiedTaskId(pickup.id);
     window.setTimeout(() => {
       setCopiedTaskId((prev) => (prev === pickup.id ? null : prev));
     }, 2000);
-  };
+  }, []);
 
   const filteredPickups = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return pickups.filter((p) => {
       if (!showAllDates && dateFilter && p.dateKey !== dateFilter) return false;
       if (courierFilter !== 'all' && p.assignedCourierId !== courierFilter) return false;
@@ -70,7 +168,7 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
         (p.inputOperatorName || '').toLowerCase().includes(q)
       );
     });
-  }, [pickups, showAllDates, dateFilter, courierFilter, search]);
+  }, [pickups, showAllDates, dateFilter, courierFilter, debouncedSearch]);
 
   const courierMetrics = useMemo(() => {
     const activeCourierList = couriers.filter((c) => canExecutePickupTasks(c.role));
@@ -131,6 +229,16 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
     () => filteredPickups.filter((p) => Boolean(p.proofPhotoUrl)),
     [filteredPickups]
   );
+
+  const pagedHistoryPickups = useMemo(() => {
+    const start = (historyPage - 1) * PAGE_SIZE;
+    return filteredPickups.slice(start, start + PAGE_SIZE);
+  }, [filteredPickups, historyPage]);
+
+  const pagedProofPickups = useMemo(() => {
+    const start = (proofsPage - 1) * PAGE_SIZE;
+    return proofPickups.slice(start, start + PAGE_SIZE);
+  }, [proofPickups, proofsPage]);
 
   const handleExportCsv = () => {
     const headers = [
@@ -389,136 +497,97 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  filteredPickups.map((p) => {
-                    const meta = STATUS_META[p.status];
-                    return (
-                      <tr key={p.id} className="hover:bg-slate-50/70">
-                        <td className="py-3 px-4 font-mono tabular-nums">
-                          <div className="font-semibold text-slate-900">{p.ticketCode}</div>
-                          <div className="text-[11px] text-slate-400">{p.dateKey}</div>
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900">{p.customerName}</div>
-                          <div className="text-[11px] text-slate-500 max-w-xs truncate">
-                            {p.address}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4 text-slate-700">
-                          {p.district ? `Kec. ${p.district}` : '-'}
-                        </td>
-                        <td className="py-3 px-4 text-slate-700">
-                          {formatInputOperatorLabel(p.inputOperatorName)}
-                        </td>
-                        <td className="py-3 px-4 text-slate-800">{p.assignedCourierName}</td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
-                          {p.packageCount} / {p.estimatedWeightKg} kg
-                        </td>
-                        <td className="py-3 px-4">
-                          <span className={`font-semibold ${meta.textClass}`}>{meta.label}</span>
-                        </td>
-                        <td className="py-3 px-4 text-right print:hidden">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleCopyTask(p)}
-                              title="Salin info pickup sebagai teks"
-                              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                                copiedTaskId === p.id
-                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                              }`}
-                            >
-                              {copiedTaskId === p.id ? (
-                                <Check className="w-3 h-3" />
-                              ) : (
-                                <Copy className="w-3 h-3" />
-                              )}
-                              {copiedTaskId === p.id ? 'Tersalin' : 'Salin'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onRequestEdit(p)}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                              Edit
-                            </button>
-                            {onRequestReopen && p.status === 'failed' && (
-                              <button
-                                type="button"
-                                onClick={() => onRequestReopen(p)}
-                                className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
-                              >
-                                <RotateCcw className="w-3 h-3" />
-                                Re-open
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => onSelectPickup(p)}
-                              className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
-                            >
-                              Detail
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
+                  pagedHistoryPickups.map((p) => (
+                    <HistoryPickupRow
+                      key={p.id}
+                      pickup={p}
+                      isCopied={copiedTaskId === p.id}
+                      onCopy={handleCopyTask}
+                      onEdit={onRequestEdit}
+                      onSelect={onSelectPickup}
+                      onReopen={onRequestReopen}
+                    />
+                  ))
                 )}
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            currentPage={historyPage}
+            pageSize={PAGE_SIZE}
+            totalItems={filteredPickups.length}
+            onPageChange={setHistoryPage}
+            hasMoreServer={hasMorePickups}
+            onLoadMoreServer={onLoadMorePickups}
+            itemLabel="order pickup"
+          />
         </div>
       )}
 
-      {/* VIEW 3: Photo Proof Audit Gallery */}
+      {/* VIEW 3: Photo Proof Audit Gallery (metadata only — full image loads when detail modal opens) */}
       {viewMode === 'proofs' && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {proofPickups.length === 0 ? (
-            <div className="sm:col-span-2 lg:col-span-3 rounded-xl border border-slate-200 bg-white p-10 text-center">
-              <Camera className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-              <p className="text-sm font-semibold text-slate-700">
-                Belum ada foto bukti pickup yang diunggah
-              </p>
-            </div>
-          ) : (
-            proofPickups.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => onSelectPickup(p)}
-                className="text-left rounded-xl border border-slate-200 bg-white overflow-hidden hover:border-[#0F3D4C] transition-colors"
-              >
-                <div className="h-44 bg-slate-100 overflow-hidden">
-                  <ProofImage
-                    src={p.proofPhotoUrl}
-                    alt={p.ticketCode}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-                <div className="p-4 space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                      {p.ticketCode}
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {proofPickups.length === 0 ? (
+              <div className="sm:col-span-2 lg:col-span-3 rounded-xl border border-slate-200 bg-white p-10 text-center">
+                <Camera className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                <p className="text-sm font-semibold text-slate-700">
+                  Belum ada foto bukti pickup yang diunggah
+                </p>
+              </div>
+            ) : (
+              pagedProofPickups.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => onSelectPickup(p)}
+                  className="text-left rounded-xl border border-slate-200 bg-white overflow-hidden hover:border-[#0F3D4C] transition-colors"
+                >
+                  <div className="h-28 bg-slate-50 border-b border-slate-100 flex flex-col items-center justify-center gap-1.5 text-slate-500">
+                    <Camera className="w-6 h-6 text-[#0F3D4C]" />
+                    <span className="text-[11px] font-semibold text-[#0F3D4C]">
+                      Foto bukti tersedia
                     </span>
-                    <span className={`font-semibold ${STATUS_META[p.status].textClass}`}>
-                      {STATUS_META[p.status].label}
+                    <span className="text-[10px] text-slate-400">
+                      Ketuk untuk muat foto di detail task
                     </span>
                   </div>
-                  <div className="text-sm font-bold text-slate-900 truncate">{p.customerName}</div>
-                  <div className="text-xs text-slate-500">
-                    Kurir: {p.assignedCourierName}
-                    {p.district ? ` · Kec. ${p.district}` : ''}
-                  </div>
-                  {p.failureReason && (
-                    <div className="text-xs text-[#C83232] font-medium truncate">
-                      {p.failureReason}
+                  <div className="p-4 space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                        {p.ticketCode}
+                      </span>
+                      <span className={`font-semibold ${STATUS_META[p.status].textClass}`}>
+                        {STATUS_META[p.status].label}
+                      </span>
                     </div>
-                  )}
-                </div>
-              </button>
-            ))
+                    <div className="text-sm font-bold text-slate-900 truncate">{p.customerName}</div>
+                    <div className="text-xs text-slate-500">
+                      Kurir: {p.assignedCourierName}
+                      {p.district ? ` · Kec. ${p.district}` : ''}
+                    </div>
+                    {p.failureReason && (
+                      <div className="text-xs text-[#C83232] font-medium truncate">
+                        {p.failureReason}
+                      </div>
+                    )}
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+          {proofPickups.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <PaginationBar
+                currentPage={proofsPage}
+                pageSize={PAGE_SIZE}
+                totalItems={proofPickups.length}
+                onPageChange={setProofsPage}
+                hasMoreServer={hasMorePickups}
+                onLoadMoreServer={onLoadMorePickups}
+                itemLabel="foto bukti"
+              />
+            </div>
           )}
         </div>
       )}

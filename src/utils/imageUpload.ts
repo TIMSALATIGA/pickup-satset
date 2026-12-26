@@ -43,9 +43,18 @@ export async function compressImageToDataUrl(file: File): Promise<string> {
       img.onerror = () => reject(new Error('File bukan gambar yang valid.'));
       img.onload = () => {
         try {
-          let dataUrl = encodeScaledJpeg(img, 760, 0.65);
-          if (dataUrl.length > 340_000) {
-            dataUrl = encodeScaledJpeg(img, 560, 0.55);
+          const tiers: Array<{ maxDim: number; quality: number }> = [
+            { maxDim: 1024, quality: 0.7 },
+            { maxDim: 860, quality: 0.65 },
+            { maxDim: 720, quality: 0.6 },
+            { maxDim: 560, quality: 0.55 },
+          ];
+          let dataUrl = '';
+          for (const tier of tiers) {
+            dataUrl = encodeScaledJpeg(img, tier.maxDim, tier.quality);
+            if (dataUrl.length <= 340_000) {
+              break;
+            }
           }
           if (dataUrl.length > 340_000) {
             reject(new Error('Ukuran foto terlalu besar setelah kompresi. Gunakan foto lain.'));

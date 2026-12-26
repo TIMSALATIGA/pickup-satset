@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   Check,
@@ -23,12 +23,17 @@ import {
   formatInputOperatorLabel,
 } from '../types';
 import { copyTextToClipboard, formatPickupCopyText } from '../utils/pickupCopy';
-import { LiveSalatigaMap } from './LiveSalatigaMap';
+import { LazySalatigaMap } from './LazySalatigaMap';
+import { PaginationBar } from './PaginationBar';
+
+const PAGE_SIZE = 50;
 
 interface AtasanDashboardProps {
   pickups: PickupRequest[];
   couriers: StaffAccount[];
   courierLocations: CourierLocation[];
+  hasMorePickups?: boolean;
+  onLoadMorePickups?: () => void;
   onSelectPickup: (pickup: PickupRequest) => void;
   onRequestEdit?: (pickup: PickupRequest) => void;
   onRequestReopen?: (pickup: PickupRequest) => void;
@@ -59,10 +64,95 @@ function escapeCsvCell(val: unknown): string {
   return `"${String(val ?? '').replace(/"/g, '""')}"`;
 }
 
+interface DashboardOrderRowProps {
+  pickup: PickupRequest;
+  isCopied: boolean;
+  onCopy: (pickup: PickupRequest) => void;
+  onSelect: (pickup: PickupRequest) => void;
+  onEdit?: (pickup: PickupRequest) => void;
+  onReopen?: (pickup: PickupRequest) => void;
+}
+
+const DashboardOrderRow = memo<DashboardOrderRowProps>(
+  ({ pickup: p, isCopied, onCopy, onSelect, onEdit, onReopen }) => {
+    const meta = STATUS_META[p.status];
+    return (
+      <tr className="hover:bg-slate-50/70">
+        <td className="py-3 px-4 font-mono tabular-nums">
+          <div className="font-semibold text-slate-900">{p.ticketCode}</div>
+          <div className="text-[11px] text-slate-400">{formatIndoDate(p.dateKey)}</div>
+        </td>
+        <td className="py-3 px-4">
+          <div className="font-semibold text-slate-900">{p.customerName}</div>
+          <div className="text-[11px] text-slate-500 max-w-md truncate">{p.address}</div>
+        </td>
+        <td className="py-3 px-4 text-slate-700">
+          {formatInputOperatorLabel(p.inputOperatorName)}
+        </td>
+        <td className="py-3 px-4 font-medium text-slate-800">{p.assignedCourierName}</td>
+        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
+          {p.packageCount} paket
+        </td>
+        <td className="py-3 px-4">
+          <span className={`font-semibold ${meta.textClass}`}>{meta.label}</span>
+        </td>
+        <td className="py-3 px-4 text-right print:hidden">
+          <div className="inline-flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onCopy(p)}
+              title="Salin info pickup sebagai teks"
+              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                isCopied
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {isCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+              {isCopied ? 'Tersalin' : 'Salin'}
+            </button>
+            {onEdit && (
+              <button
+                type="button"
+                onClick={() => onEdit(p)}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                <Edit3 className="w-3 h-3" />
+                Edit
+              </button>
+            )}
+            {onReopen && p.status === 'failed' && (
+              <button
+                type="button"
+                onClick={() => onReopen(p)}
+                className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Re-open
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onSelect(p)}
+              className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
+            >
+              <Eye className="w-3 h-3" />
+              Detail
+            </button>
+          </div>
+        </td>
+      </tr>
+    );
+  }
+);
+DashboardOrderRow.displayName = 'DashboardOrderRow';
+
 export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
   pickups,
   couriers,
   courierLocations,
+  hasMorePickups = false,
+  onLoadMorePickups,
   onSelectPickup,
   onRequestEdit,
   onRequestReopen,
@@ -71,17 +161,22 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
   const todayKey = getTodayDateKey();
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [showAllDates, setShowAllDates] = useState<boolean>(false);
+  const [orderPage, setOrderPage] = useState(1);
   const [hoveredCourierKey, setHoveredCourierKey] = useState<string | null>(null);
   const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
 
-  const handleCopyTask = async (pickup: PickupRequest) => {
+  useEffect(() => {
+    setOrderPage(1);
+  }, [selectedDate, showAllDates]);
+
+  const handleCopyTask = useCallback(async (pickup: PickupRequest) => {
     const ok = await copyTextToClipboard(formatPickupCopyText(pickup));
     if (!ok) return;
     setCopiedTaskId(pickup.id);
     window.setTimeout(() => {
       setCopiedTaskId((prev) => (prev === pickup.id ? null : prev));
     }, 2000);
-  };
+  }, []);
 
   const latestAvailableDate = useMemo(() => {
     const keys = pickups
@@ -95,6 +190,11 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
     if (showAllDates) return pickups;
     return pickups.filter((p) => p.dateKey === selectedDate);
   }, [pickups, selectedDate, showAllDates]);
+
+  const pagedPickups = useMemo(() => {
+    const start = (orderPage - 1) * PAGE_SIZE;
+    return scopedPickups.slice(start, start + PAGE_SIZE);
+  }, [scopedPickups, orderPage]);
 
   const summary = useMemo(() => {
     const total = scopedPickups.length;
@@ -789,7 +889,7 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
 
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 p-4 items-stretch">
           <div className="xl:col-span-8">
-            <LiveSalatigaMap
+            <LazySalatigaMap
               pickups={scopedPickups.slice(0, 80)}
               courierLocations={courierLocations}
               onSelectPickup={onSelectPickup}
@@ -900,90 +1000,30 @@ export const AtasanDashboard: React.FC<AtasanDashboardProps> = ({
                   </td>
                 </tr>
               ) : (
-                scopedPickups.map((p) => {
-                  const meta = STATUS_META[p.status];
-                  return (
-                    <tr key={p.id} className="hover:bg-slate-50/70">
-                      <td className="py-3 px-4 font-mono tabular-nums">
-                        <div className="font-semibold text-slate-900">{p.ticketCode}</div>
-                        <div className="text-[11px] text-slate-400">
-                          {formatIndoDate(p.dateKey)}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-900">{p.customerName}</div>
-                        <div className="text-[11px] text-slate-500 max-w-md truncate">
-                          {p.address}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-slate-700">
-                        {formatInputOperatorLabel(p.inputOperatorName)}
-                      </td>
-                      <td className="py-3 px-4 font-medium text-slate-800">
-                        {p.assignedCourierName}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
-                        {p.packageCount} paket
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className={`font-semibold ${meta.textClass}`}>{meta.label}</span>
-                      </td>
-                      <td className="py-3 px-4 text-right print:hidden">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleCopyTask(p)}
-                            title="Salin info pickup sebagai teks"
-                            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                              copiedTaskId === p.id
-                                ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                            }`}
-                          >
-                            {copiedTaskId === p.id ? (
-                              <Check className="w-3 h-3" />
-                            ) : (
-                              <Copy className="w-3 h-3" />
-                            )}
-                            {copiedTaskId === p.id ? 'Tersalin' : 'Salin'}
-                          </button>
-                          {onRequestEdit && (
-                            <button
-                              type="button"
-                              onClick={() => onRequestEdit(p)}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                              Edit
-                            </button>
-                          )}
-                          {onRequestReopen && p.status === 'failed' && (
-                            <button
-                              type="button"
-                              onClick={() => onRequestReopen(p)}
-                              className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
-                            >
-                              <RotateCcw className="w-3 h-3" />
-                              Re-open
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onSelectPickup(p)}
-                            className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
-                          >
-                            <Eye className="w-3 h-3" />
-                            Detail
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
+                pagedPickups.map((p) => (
+                  <DashboardOrderRow
+                    key={p.id}
+                    pickup={p}
+                    isCopied={copiedTaskId === p.id}
+                    onCopy={handleCopyTask}
+                    onSelect={onSelectPickup}
+                    onEdit={onRequestEdit}
+                    onReopen={onRequestReopen}
+                  />
+                ))
               )}
             </tbody>
           </table>
         </div>
+        <PaginationBar
+          currentPage={orderPage}
+          pageSize={PAGE_SIZE}
+          totalItems={scopedPickups.length}
+          onPageChange={setOrderPage}
+          hasMoreServer={hasMorePickups}
+          onLoadMoreServer={onLoadMorePickups}
+          itemLabel="order pickup"
+        />
       </div>
     </div>
   );

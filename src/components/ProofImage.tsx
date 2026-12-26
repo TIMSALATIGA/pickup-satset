@@ -79,6 +79,8 @@ export const ProofImage: React.FC<ProofImageProps> = ({ src, alt, className = ''
     <img
       src={resolvedUrl}
       alt={alt}
+      loading="lazy"
+      decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={className}

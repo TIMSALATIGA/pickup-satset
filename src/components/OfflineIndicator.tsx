@@ -8,9 +8,12 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="fixed bottom-20 left-4 right-4 md:left-auto md:right-6 md:bottom-6 z-50 flex items-center gap-2.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-medium text-white shadow-lg">
+    <div
+      role="status"
+      className="fixed bottom-20 left-4 right-4 md:left-auto md:right-6 md:bottom-6 z-50 flex items-center gap-2.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white shadow-lg print:hidden"
+    >
       <WifiOff className="w-4 h-4 shrink-0" />
-      <span>Koneksi terputus — Data akan disinkronkan saat jaringan kembali normal.</span>
+      <span>Offline / menunggu sinkron</span>
     </div>
   );
 };
