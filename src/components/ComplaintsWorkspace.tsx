@@ -582,6 +582,7 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
                 <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
+                  data-shortcut-search="true"
                   value={searchQuery}
                   onChange={(e) => {
                     setSearchQuery(e.target.value);

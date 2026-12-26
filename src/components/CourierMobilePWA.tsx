@@ -23,6 +23,7 @@ import {
 } from '../types';
 import { LazySalatigaMap } from './LazySalatigaMap';
 import { PWAInstallButton } from './PWAInstallButton';
+import { StatusBadge } from './StatusBadge';
 
 function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371000;
@@ -43,6 +44,7 @@ interface CourierMobilePWAProps {
   courierIdentityKeys?: string[];
   pickups: PickupRequest[];
   courierLocations: CourierLocation[];
+  loading?: boolean;
   onSelectPickup: (pickup: PickupRequest) => void;
 }
 
@@ -53,6 +55,7 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
   courierIdentityKeys,
   pickups,
   courierLocations,
+  loading = false,
   onSelectPickup,
 }) => {
   const [activeTab, setActiveTab] = useState<MobileTab>('tasks');
@@ -322,7 +325,23 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
             </div>
           )}
 
-          {activeTasks.length === 0 ? (
+          {loading ? (
+            Array.from({ length: 4 }).map((_, idx) => (
+              <div
+                key={`sk_${idx}`}
+                className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3"
+                aria-hidden="true"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="ui-skeleton h-4 w-32 rounded" />
+                  <div className="ui-skeleton h-5 w-24 rounded-md" />
+                </div>
+                <div className="ui-skeleton h-5 w-3/4 rounded" />
+                <div className="ui-skeleton h-3.5 w-1/2 rounded" />
+                <div className="ui-skeleton h-12 w-full rounded-xl" />
+              </div>
+            ))
+          ) : activeTasks.length === 0 ? (
             <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-10 text-center">
               <Truck className="w-8 h-8 text-slate-300 mx-auto mb-2" />
               <p className="text-sm font-semibold text-slate-800">
@@ -334,7 +353,6 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
             </div>
           ) : (
             activeTasks.map((p) => {
-              const meta = STATUS_META[p.status];
               const isLocked = !hasStarted;
               return (
                 <button
@@ -356,12 +374,12 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                       : 'border-slate-200 bg-white hover:border-[#0F3D4C]/45 hover:bg-slate-50/70 cursor-pointer'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-xs w-full">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs w-full">
                     <span className="font-mono font-bold text-[#0F3D4C] tabular-nums">
                       {p.ticketCode}
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <span className={`font-bold ${meta.textClass}`}>{meta.label}</span>
+                      <StatusBadge status={p.status} compact />
                       {isLocked ? (
                         <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
                           <Lock className="w-3 h-3" />
@@ -445,14 +463,11 @@ export const CourierMobilePWA: React.FC<CourierMobilePWAProps> = ({
                 className="w-full text-left px-5 py-4 flex items-center justify-between gap-3 hover:bg-slate-50 min-h-[60px]"
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-xs text-slate-500">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                     <span className="font-mono font-semibold text-slate-900 tabular-nums">
                       {p.ticketCode}
                     </span>
-                    <span aria-hidden="true">·</span>
-                    <span className={`font-semibold ${STATUS_META[p.status].textClass}`}>
-                      {STATUS_META[p.status].label}
-                    </span>
+                    <StatusBadge status={p.status} compact />
                   </div>
                   <div className="text-sm font-semibold text-slate-900 truncate mt-0.5">
                     {p.customerName}

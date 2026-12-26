@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Clock,
   AlertCircle,
   Check,
   ChevronDown,
@@ -19,6 +20,7 @@ import {
 } from '../services/firestoreService';
 import {
   PickupRequest,
+  PickupStatus,
   ROLE_LABELS,
   STATUS_META,
   StaffAccount,
@@ -32,8 +34,19 @@ import {
   formatPickupCopyText,
 } from '../utils/pickupCopy';
 import { PaginationBar } from './PaginationBar';
+import { STATUS_VISUAL } from './StatusBadge';
 
 const PAGE_SIZE = 50;
+export const UNASSIGNED_ALERT_MINUTES = 15;
+const SUMMARY_STATUS_ORDER: PickupStatus[] = [
+  'pending',
+  'assigned',
+  'on_the_way',
+  'arrived',
+  'picked_up',
+  'failed',
+  'reassigned_needed',
+];
 
 interface BucketPickupRowProps {
   pickup: PickupRequest;
@@ -303,7 +316,13 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(
     null
   );
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const courierSelectRef = useRef<HTMLSelectElement | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   useEffect(() => {
     setLeftPage(1);
@@ -331,6 +350,57 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
       return true;
     });
   }, [pickups, showAllDates, dateFrom, dateTo]);
+
+  const summary = useMemo(() => {
+    const byStatus: Record<PickupStatus, number> = {
+      pending: 0,
+      assigned: 0,
+      on_the_way: 0,
+      arrived: 0,
+      picked_up: 0,
+      failed: 0,
+      reassigned_needed: 0,
+    };
+    let overdueUnassigned = 0;
+    const thresholdMs = UNASSIGNED_ALERT_MINUTES * 60 * 1000;
+
+    for (const p of dateFilteredPickups) {
+      byStatus[p.status] = (byStatus[p.status] || 0) + 1;
+      if (p.status === 'pending' || p.status === 'reassigned_needed') {
+        const createdMs = p.createdAt?.getTime();
+        if (createdMs && nowMs - createdMs >= thresholdMs) {
+          overdueUnassigned += 1;
+        }
+      }
+    }
+
+    const courierLoad = availableCouriers.map((c) => {
+      const ids = new Set([c.linkedUid, c.id].filter((v): v is string => Boolean(v)));
+      let active = 0;
+      let completed = 0;
+      for (const p of dateFilteredPickups) {
+        if (!ids.has(p.assignedCourierId)) continue;
+        if (
+          p.status === 'assigned' ||
+          p.status === 'on_the_way' ||
+          p.status === 'arrived' ||
+          p.status === 'pending'
+        ) {
+          active += 1;
+        } else if (p.status === 'picked_up') {
+          completed += 1;
+        }
+      }
+      return {
+        id: c.linkedUid || c.id,
+        name: c.displayName,
+        active,
+        completed,
+      };
+    });
+
+    return { byStatus, overdueUnassigned, courierLoad };
+  }, [dateFilteredPickups, availableCouriers, nowMs]);
 
   const leftPickups = useMemo(() => {
     const q = (leftSearchApplied || debouncedLeftSearch).trim().toLowerCase();
@@ -692,6 +762,93 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
         </div>
       )}
 
+      {/* Summary Cards (computed from already-loaded dateFilteredPickups) */}
+      <div className="space-y-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5">
+          <button
+            type="button"
+            onClick={() => setLeftScope('queue')}
+            className={`text-left rounded-xl border px-3 py-2.5 transition-colors col-span-2 sm:col-span-2 xl:col-span-2 ${
+              summary.overdueUnassigned > 0
+                ? 'border-red-300 bg-red-50 hover:bg-red-100/80'
+                : 'border-slate-200 bg-white hover:bg-slate-50'
+            }`}
+          >
+            <div
+              className={`flex items-center gap-1.5 text-[11px] font-semibold ${
+                summary.overdueUnassigned > 0 ? 'text-red-800' : 'text-slate-600'
+              }`}
+            >
+              <Clock
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  summary.overdueUnassigned > 0 ? 'text-[#C83232]' : 'text-slate-400'
+                }`}
+              />
+              <span>Belum Di-assign &gt; {UNASSIGNED_ALERT_MINUTES} menit</span>
+            </div>
+            <div
+              className={`mt-1 text-xl font-extrabold font-mono tabular-nums ${
+                summary.overdueUnassigned > 0 ? 'text-[#C83232]' : 'text-slate-900'
+              }`}
+            >
+              {summary.overdueUnassigned}
+            </div>
+          </button>
+
+          {SUMMARY_STATUS_ORDER.map((status) => {
+            const meta = STATUS_META[status];
+            const visual = STATUS_VISUAL[status];
+            const Icon = visual.icon;
+            return (
+              <div
+                key={status}
+                className={`rounded-xl border px-3 py-2.5 ${visual.badgeClass}`}
+              >
+                <div className="flex items-center gap-1 text-[10px] font-semibold leading-tight">
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{meta.label}</span>
+                </div>
+                <div className="mt-1 text-lg font-extrabold font-mono tabular-nums">
+                  {summary.byStatus[status]}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {summary.courierLoad.length > 0 && (
+          <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold text-slate-600 mr-1">
+              Beban Task per Kurir:
+            </span>
+            {summary.courierLoad.map((c) => {
+              const isSelected = selectedCourierId === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setSelectedCourierId(c.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] transition-colors ${
+                    isSelected
+                      ? 'border-[#0F3D4C] bg-[#0F3D4C] text-white'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <span className="font-semibold truncate max-w-[140px]">{c.name}</span>
+                  <span
+                    className={`font-mono tabular-nums ${
+                      isSelected ? 'text-slate-200' : 'text-slate-500'
+                    }`}
+                  >
+                    {c.active} aktif · {c.completed} selesai
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Split 2-Column Dispatch Board */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
         {/* LEFT COLUMN: Pickup list */}
@@ -737,12 +894,13 @@ export const PickupListWorkspace: React.FC<PickupListWorkspaceProps> = ({
             >
               <input
                 type="text"
+                data-shortcut-search="true"
                 value={leftSearchInput}
                 onChange={(e) => {
                   setLeftSearchInput(e.target.value);
                   if (e.target.value === '') setLeftSearchApplied('');
                 }}
-                placeholder="Cari nama pengirim, alamat, atau tiket..."
+                placeholder="Cari nama pengirim, alamat, atau tiket... (/)"
                 className="flex-1 min-w-0 rounded-l-lg border border-r-0 border-slate-300 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F3D4C] focus:outline-none"
               />
               <button

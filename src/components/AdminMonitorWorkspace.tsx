@@ -118,6 +118,7 @@ interface AdminMonitorWorkspaceProps {
   onSelectPickup: (pickup: PickupRequest) => void;
   onRequestEdit: (pickup: PickupRequest) => void;
   onRequestReopen?: (pickup: PickupRequest) => void;
+  onViewModeChange?: (mode: 'performance' | 'history' | 'proofs') => void;
 }
 
 export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
@@ -129,8 +130,13 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
   onSelectPickup,
   onRequestEdit,
   onRequestReopen,
+  onViewModeChange,
 }) => {
   const [viewMode, setViewMode] = useState<'performance' | 'history' | 'proofs'>('performance');
+
+  useEffect(() => {
+    onViewModeChange?.(viewMode);
+  }, [viewMode, onViewModeChange]);
   const [dateFilter, setDateFilter] = useState<string>(getTodayDateKey());
   const [showAllDates, setShowAllDates] = useState(true);
   const [courierFilter, setCourierFilter] = useState<string>('all');
@@ -467,10 +473,11 @@ export const AdminMonitorWorkspace: React.FC<AdminMonitorWorkspaceProps> = ({
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
+                data-shortcut-search="true"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari kode tiket atau pelanggan..."
-                className="rounded-lg border border-slate-200 pl-8 pr-3 py-1.5 text-xs w-56 focus:border-[#0F3D4C] focus:outline-none"
+                placeholder="Cari kode tiket atau pelanggan... (/)"
+                className="rounded-lg border border-slate-200 pl-8 pr-3 py-1.5 text-xs w-64 focus:border-[#0F3D4C] focus:outline-none"
               />
             </div>
           </div>

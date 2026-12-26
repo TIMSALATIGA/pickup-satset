@@ -14,6 +14,7 @@ import {
   MessageCircle,
   Navigation,
   Phone,
+  RotateCcw,
   ShieldAlert,
   Trash2,
   UserCheck,
@@ -37,14 +38,19 @@ import {
 import { uploadProofPhoto } from '../utils/imageUpload';
 import { copyTextToClipboard, formatPickupCopyText } from '../utils/pickupCopy';
 import { ProofImage } from './ProofImage';
+import { StatusBadge } from './StatusBadge';
 
 interface PickupDetailModalProps {
   pickup: PickupRequest;
   currentUser?: UserProfile;
   courierIdentityKeys?: string[];
   requireShiftStartLocked?: boolean;
+  variant?: 'modal' | 'panel';
   onClose: () => void;
   onEdit?: () => void;
+  onReopen?: (pickup: PickupRequest) => void;
+  onOptimisticStatus?: (pickupId: string, patch: Partial<PickupRequest>) => void;
+  onRollbackStatus?: (pickupId: string) => void;
   onSuccess?: (message: string) => void;
 }
 
@@ -75,8 +81,12 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
   currentUser,
   courierIdentityKeys,
   requireShiftStartLocked = false,
+  variant = 'modal',
   onClose,
   onEdit,
+  onReopen,
+  onOptimisticStatus,
+  onRollbackStatus,
   onSuccess,
 }) => {
   const [logs, setLogs] = useState<PickupLog[]>([]);
@@ -272,6 +282,13 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
           }
         }
         if (courierAction === 'picked_up') {
+          onOptimisticStatus?.(pickup.id, {
+            status: 'picked_up',
+            ...(uploadedUrl ? { proofPhotoUrl: uploadedUrl } : {}),
+            ...(proofNote ? { proofNote } : {}),
+            pickedUpAt: new Date(),
+            updatedAt: new Date(),
+          });
           await updateCourierPickupStatus(currentUser, pickup, {
             status: 'picked_up',
             ...(uploadedUrl ? { proofPhotoUrl: uploadedUrl } : {}),
@@ -283,6 +300,13 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
               : `Pickup ${pickup.ticketCode} berhasil diselesaikan.`
           );
         } else {
+          onOptimisticStatus?.(pickup.id, {
+            status: 'failed',
+            ...(uploadedUrl ? { proofPhotoUrl: uploadedUrl } : {}),
+            failureReason,
+            ...(proofNote ? { proofNote } : {}),
+            updatedAt: new Date(),
+          });
           await updateCourierPickupStatus(currentUser, pickup, {
             status: 'failed',
             ...(uploadedUrl ? { proofPhotoUrl: uploadedUrl } : {}),
@@ -299,6 +323,9 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
       clearProofPhoto();
       setCourierAction(null);
     } catch (err) {
+      if (courierAction === 'picked_up' || courierAction === 'failed') {
+        onRollbackStatus?.(pickup.id);
+      }
       setCourierActionError(
         err instanceof Error ? err.message : 'Gagal menyimpan laporan tugas.'
       );
@@ -369,18 +396,22 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
     };
   }, []);
 
-  const statusMeta = STATUS_META[pickup.status];
+  const isPanel = variant === 'panel';
   const shortPickupDate = formatShortPickupDate(pickup.createdAt, pickup.dateKey);
   const waHref = `https://wa.me/${pickup.customerPhone.replace(/^0/, '62').replace(/\D/g, '')}`;
   const telHref = `tel:${pickup.customerPhone.replace(/\s+/g, '')}`;
   const mapsHref = `https://www.google.com/maps/search/?api=1&query=${pickup.lat},${pickup.lng}`;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 sm:p-4">
-      <div className="w-full sm:max-w-2xl max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white border border-slate-200 shadow-xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50 shrink-0">
-          <div>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+  const containerClass = isPanel
+    ? 'w-full max-h-[calc(100vh-5.5rem)] flex flex-col rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden'
+    : 'w-full sm:max-w-2xl max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white border border-slate-200 shadow-xl overflow-hidden';
+
+  const innerContent = (
+    <>
+      <div className={containerClass} onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-2 px-5 py-4 border-b border-slate-200 bg-slate-50 shrink-0">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
               <span className="font-mono font-semibold text-slate-900 tabular-nums">
                 {pickup.ticketCode}
               </span>
@@ -396,21 +427,26 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
                   <span>Kec. {pickup.district}</span>
                 </>
               )}
-              <span aria-hidden="true">·</span>
-              <span className={`font-semibold ${statusMeta.textClass}`}>{statusMeta.label}</span>
             </div>
-            <h3 className="text-lg font-bold text-slate-900 mt-0.5">{pickup.customerName}</h3>
+            <h3 className="text-base sm:text-lg font-bold text-slate-900 mt-1 break-words">
+              {pickup.customerName}
+            </h3>
+            <div className="mt-1.5">
+              <StatusBadge status={pickup.status} />
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-slate-500 hover:bg-slate-200/70"
+            aria-label="Tutup detail pickup (Esc)"
+            title="Tutup (Esc)"
+            className="p-2 rounded-lg text-slate-500 hover:bg-slate-200/70 shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-6 pb-8 overflow-y-auto space-y-6">
+        <div className="p-5 pb-6 overflow-y-auto space-y-5 flex-1">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
             <div className="space-y-2.5">
               <div className="flex items-start gap-2 text-slate-700">
@@ -839,7 +875,7 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
           </div>
         </div>
 
-        <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 shrink-0 space-y-2.5">
+        <div className="sticky bottom-0 px-5 py-3.5 border-t border-slate-200 bg-slate-50 shrink-0 space-y-2.5 pb-safe">
           {isLockedForCourier && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900 flex items-center gap-2">
               <Lock className="w-4 h-4 shrink-0 text-amber-700" />
@@ -851,27 +887,56 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
           )}
 
           {canPerformCourierActions && !courierAction && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => openCourierActionForm('picked_up')}
-                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 whitespace-nowrap"
-              >
-                <Camera className="w-4 h-4 shrink-0" />
-                Selesai
-              </button>
-              <button
-                type="button"
-                onClick={() => openCourierActionForm('failed')}
-                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#C83232] px-3 text-xs font-bold text-white hover:bg-[#A82424] whitespace-nowrap"
-              >
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                Gagal
-              </button>
+            <div className="space-y-2">
+              <div className="grid grid-cols-3 gap-2">
+                <a
+                  href={telHref}
+                  className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 text-xs font-semibold text-[#0F3D4C] hover:bg-slate-100 whitespace-nowrap"
+                >
+                  <Phone className="w-4 h-4 shrink-0" />
+                  Telepon
+                </a>
+                <a
+                  href={waHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  WA
+                </a>
+                <a
+                  href={mapsHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 text-xs font-semibold text-[#0F3D4C] hover:bg-slate-100 whitespace-nowrap"
+                >
+                  <Navigation className="w-4 h-4 shrink-0" />
+                  Rute
+                </a>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => openCourierActionForm('picked_up')}
+                  className="min-h-[50px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 text-sm font-bold text-white hover:bg-emerald-700 whitespace-nowrap shadow-xs"
+                >
+                  <CheckCircle2 className="w-5 h-5 shrink-0" />
+                  Sukses
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openCourierActionForm('failed')}
+                  className="min-h-[50px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#C83232] px-3 text-sm font-bold text-white hover:bg-[#A82424] whitespace-nowrap shadow-xs"
+                >
+                  <AlertCircle className="w-5 h-5 shrink-0" />
+                  Gagal
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => openCourierActionForm('mismatch')}
-                className="col-span-2 sm:col-span-1 min-h-[44px] inline-flex items-center justify-center rounded-xl border border-orange-200 bg-orange-50 px-3 text-xs font-semibold text-orange-900 hover:bg-orange-100 whitespace-nowrap"
+                className="w-full min-h-[38px] inline-flex items-center justify-center rounded-xl border border-orange-200 bg-orange-50 px-3 text-xs font-semibold text-orange-900 hover:bg-orange-100 whitespace-nowrap"
               >
                 Bukan Area Saya
               </button>
@@ -905,6 +970,16 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
                 >
                   <Edit3 className="w-3.5 h-3.5" />
                   Edit Data Pickup
+                </button>
+              )}
+              {onReopen && pickup.status === 'failed' && (
+                <button
+                  type="button"
+                  onClick={() => onReopen(pickup)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Re-open
                 </button>
               )}
               {canCorrectStatus && !showCorrectForm && (
@@ -1010,6 +1085,23 @@ export const PickupDetailModal: React.FC<PickupDetailModalProps> = ({
           </div>
         </div>
       )}
+    </>
+  );
+
+  if (isPanel) {
+    return (
+      <>
+        {innerContent}
+      </>
+    );
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 sm:p-4"
+      onClick={onClose}
+    >
+      {innerContent}
     </div>
   );
 };

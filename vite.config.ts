@@ -45,6 +45,22 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          shortcuts: [
+            {
+              name: 'Pickup List',
+              short_name: 'Pickup List',
+              description: 'Buka daftar pickup dan penugasan kurir',
+              url: '/?tab=pickup_list',
+              icons: [{src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png'}],
+            },
+            {
+              name: 'Input Pickup',
+              short_name: 'Input Pickup',
+              description: 'Buat order pickup baru dari WhatsApp',
+              url: '/?tab=cs',
+              icons: [{src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png'}],
+            },
+          ],
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,

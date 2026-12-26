@@ -41,6 +41,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SWUpdateToast } from './components/SWUpdateToast';
 import { ModalSkeleton, WorkspaceSkeleton } from './components/WorkspaceSkeleton';
+import { useMediaQuery } from './hooks/useMediaQuery';
 import { usePageVisibility } from './hooks/usePageVisibility';
 import { OperationType, auth, db, googleProvider, handleFirestoreError } from './firebase';
 
@@ -175,9 +176,17 @@ export default function App() {
   }>({ top: 0, height: 40, visible: false });
 
   const isPageVisible = usePageVisibility();
+  const isDesktopLg = useMediaQuery('(min-width: 1024px)');
 
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
   const [pickups, setPickups] = useState<PickupRequest[]>([]);
+  const [pickupsLoaded, setPickupsLoaded] = useState(false);
+  const [optimisticPickups, setOptimisticPickups] = useState<
+    Record<string, Partial<PickupRequest>>
+  >({});
+  const [adminViewMode, setAdminViewMode] = useState<'performance' | 'history' | 'proofs'>(
+    'performance'
+  );
   const [pickupsLimit, setPickupsLimit] = useState(100);
   const [hasMorePickups, setHasMorePickups] = useState(false);
 
@@ -230,9 +239,25 @@ export default function App() {
         const res = await resolveOrCreateUserProfile(fbUser);
         if (res.status === 'ready') {
           setProfile(res.profile);
-          setActiveView(
-            isFieldAgentRole(res.profile.role) ? 'kurir' : (res.profile.role as WorkspaceView)
-          );
+          const defaultView: WorkspaceView = isFieldAgentRole(res.profile.role)
+            ? 'kurir'
+            : (res.profile.role as WorkspaceView);
+          let nextView: WorkspaceView = defaultView;
+          const params = new URLSearchParams(window.location.search);
+          const requestedTab = params.get('tab');
+          if (requestedTab === 'pickup_list' || requestedTab === 'cs') {
+            const roleAllowed =
+              res.profile.role === 'superadmin' ||
+              res.profile.role === 'atasan' ||
+              res.profile.role === 'admin' ||
+              res.profile.role === 'cs';
+            nextView = roleAllowed ? requestedTab : defaultView;
+            params.delete('tab');
+            const qs = params.toString();
+            const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
+            window.history.replaceState({}, '', cleanUrl);
+          }
+          setActiveView(nextView);
           setAuthStatus('ready');
         } else if (res.status === 'uninvited') {
           setBlockedEmail(res.email);
@@ -328,6 +353,17 @@ export default function App() {
                 (a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0)
               );
             setPickups(list);
+            setPickupsLoaded(true);
+            setOptimisticPickups((prev) => {
+              if (Object.keys(prev).length === 0) return prev;
+              const next = { ...prev };
+              for (const item of list) {
+                if (next[item.id] && next[item.id].status === item.status) {
+                  delete next[item.id];
+                }
+              }
+              return next;
+            });
             setHasMorePickups(false);
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'pickups')
@@ -343,7 +379,19 @@ export default function App() {
         onSnapshot(
           qPickups,
           (snap) => {
-            setPickups(snap.docs.map((d) => mapPickup(d.id, d.data())));
+            const list = snap.docs.map((d) => mapPickup(d.id, d.data()));
+            setPickups(list);
+            setPickupsLoaded(true);
+            setOptimisticPickups((prev) => {
+              if (Object.keys(prev).length === 0) return prev;
+              const next = { ...prev };
+              for (const item of list) {
+                if (next[item.id] && next[item.id].status === item.status) {
+                  delete next[item.id];
+                }
+              }
+              return next;
+            });
             setHasMorePickups(snap.size >= pickupsLimit);
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'pickups')
@@ -599,10 +647,35 @@ export default function App() {
     );
   }, [profile, staffAccounts, legacyStaffIds]);
 
+  const effectivePickups = useMemo(() => {
+    const keys = Object.keys(optimisticPickups);
+    if (keys.length === 0) return pickups;
+    return pickups.map((p) => {
+      const patch = optimisticPickups[p.id];
+      return patch ? { ...p, ...patch } : p;
+    });
+  }, [pickups, optimisticPickups]);
+
+  const applyOptimisticPickupStatus = useCallback(
+    (pickupId: string, patch: Partial<PickupRequest>) => {
+      setOptimisticPickups((prev) => ({ ...prev, [pickupId]: patch }));
+    },
+    []
+  );
+
+  const rollbackOptimisticPickupStatus = useCallback((pickupId: string) => {
+    setOptimisticPickups((prev) => {
+      if (!(pickupId in prev)) return prev;
+      const next = { ...prev };
+      delete next[pickupId];
+      return next;
+    });
+  }, []);
+
   const activeSelectedPickup = useMemo(() => {
     if (!selectedPickup) return null;
-    return pickups.find((p) => p.id === selectedPickup.id) ?? selectedPickup;
-  }, [selectedPickup, pickups]);
+    return effectivePickups.find((p) => p.id === selectedPickup.id) ?? selectedPickup;
+  }, [selectedPickup, effectivePickups]);
 
   const isCourierShiftStarted = useMemo(() => {
     if (!profile) return false;
@@ -672,6 +745,63 @@ export default function App() {
       profile.role === 'superadmin'
     );
   }, [profile]);
+
+  const canOpenInputPickup = useMemo(
+    () => allowedNavItems.some((item) => item.id === 'cs'),
+    [allowedNavItems]
+  );
+
+  useEffect(() => {
+    if (authStatus !== 'ready' || !profile) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (reopenTarget) {
+          setReopenTarget(null);
+          setReopenError('');
+          return;
+        }
+        if (editTarget) {
+          setEditTarget(null);
+          return;
+        }
+        if (selectedPickup) {
+          setSelectedPickup(null);
+        }
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase() || '';
+      const isTyping =
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        Boolean(target?.isContentEditable);
+      if (isTyping) return;
+
+      if (e.key === '/') {
+        const searchEl = document.querySelector<HTMLInputElement>('[data-shortcut-search="true"]');
+        if (searchEl) {
+          e.preventDefault();
+          searchEl.focus();
+          searchEl.select();
+        }
+      } else if ((e.key === 'n' || e.key === 'N') && canOpenInputPickup) {
+        e.preventDefault();
+        setActiveView('cs');
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [authStatus, profile, canOpenInputPickup, selectedPickup, editTarget, reopenTarget]);
+
+  const useDesktopSplitPanel = Boolean(
+    isDesktopLg &&
+      activeSelectedPickup &&
+      (activeView === 'pickup_list' || (activeView === 'admin' && adminViewMode === 'history'))
+  );
 
   const handleGoogleLogin = async () => {
     setLoginError('');
@@ -1143,6 +1273,9 @@ export default function App() {
                     {ROLE_LABELS[profile.role]}
                   </div>
                 </div>
+                <div className="pt-0.5">
+                  <PWAInstallButton />
+                </div>
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -1233,6 +1366,9 @@ export default function App() {
                     {ROLE_LABELS[profile.role]}
                   </div>
                 </div>
+                <div>
+                  <PWAInstallButton />
+                </div>
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -1276,6 +1412,26 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0">
+              <div className="hidden xl:flex items-center gap-1.5 text-[11px] text-slate-400 mr-1">
+                <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                  /
+                </kbd>
+                <span>Cari</span>
+                {canOpenInputPickup && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                      N
+                    </kbd>
+                    <span>Input</span>
+                  </>
+                )}
+                <span aria-hidden="true">·</span>
+                <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                  Esc
+                </kbd>
+                <span>Tutup</span>
+              </div>
               <div className="hidden sm:block">
                 <PWAInstallButton compact />
               </div>
@@ -1325,8 +1481,13 @@ export default function App() {
           )}
 
           <main className="ui-page-enter flex-1 p-4 lg:p-8 max-w-[1440px] w-full mx-auto print:p-0 print:max-w-none">
-            <div key={activeView} className="ui-tab-enter">
-              <Suspense fallback={<WorkspaceSkeleton />}>
+            <div
+              className={
+                useDesktopSplitPanel ? 'flex items-start gap-5' : 'block'
+              }
+            >
+              <div key={activeView} className="ui-tab-enter min-w-0 flex-1">
+                <Suspense fallback={<WorkspaceSkeleton />}>
                 {activeView === 'cs' && (
                   <CSWorkspace
                     currentUser={profile}
@@ -1353,7 +1514,7 @@ export default function App() {
                     profile.role === 'cs') && (
                     <PickupListWorkspace
                       currentUser={profile}
-                      pickups={pickups}
+                      pickups={effectivePickups}
                       couriers={staffAccounts}
                       hasMorePickups={hasMorePickups}
                       onLoadMorePickups={handleLoadMorePickups}
@@ -1395,21 +1556,23 @@ export default function App() {
                   <CourierMobilePWA
                     currentUser={profile}
                     courierIdentityKeys={courierIdentityKeys}
-                    pickups={pickups}
+                    pickups={effectivePickups}
                     courierLocations={courierLocations}
+                    loading={!pickupsLoaded}
                     onSelectPickup={setSelectedPickup}
                   />
                 )}
 
                 {activeView === 'admin' && (
                   <AdminMonitorWorkspace
-                    pickups={pickups}
+                    pickups={effectivePickups}
                     couriers={staffAccounts}
                     courierLocations={courierLocations}
                     hasMorePickups={hasMorePickups}
                     onLoadMorePickups={handleLoadMorePickups}
                     onSelectPickup={setSelectedPickup}
                     onRequestEdit={setEditTarget}
+                    onViewModeChange={setAdminViewMode}
                     onRequestReopen={
                       canReopenFailedPickups(profile.role)
                         ? (p) => {
@@ -1423,7 +1586,7 @@ export default function App() {
 
                 {activeView === 'atasan' && (
                   <AtasanDashboard
-                    pickups={pickups}
+                    pickups={effectivePickups}
                     couriers={staffAccounts}
                     courierLocations={courierLocations}
                     hasMorePickups={hasMorePickups}
@@ -1451,6 +1614,52 @@ export default function App() {
                   />
                 )}
               </Suspense>
+              </div>
+
+              {useDesktopSplitPanel && activeSelectedPickup && (
+                <aside className="hidden lg:block w-[420px] xl:w-[460px] shrink-0 sticky top-[4.5rem]">
+                  <Suspense fallback={<ModalSkeleton />}>
+                    <PickupDetailModal
+                      variant="panel"
+                      pickup={activeSelectedPickup}
+                      currentUser={profile}
+                      courierIdentityKeys={courierIdentityKeys}
+                      requireShiftStartLocked={Boolean(
+                        (isFieldAgentRole(profile.role) || activeView === 'kurir') &&
+                          !isCourierShiftStarted
+                      )}
+                      onClose={() => setSelectedPickup(null)}
+                      onOptimisticStatus={applyOptimisticPickupStatus}
+                      onRollbackStatus={rollbackOptimisticPickupStatus}
+                      onReopen={
+                        canReopenFailedPickups(profile.role)
+                          ? (p) => {
+                              setReopenError('');
+                              setReopenTarget(p);
+                            }
+                          : undefined
+                      }
+                      onSuccess={(msg) => {
+                        showToast(msg);
+                        setSelectedPickup(null);
+                      }}
+                      onEdit={
+                        canManagePickups &&
+                        (profile.role === 'atasan' ||
+                          profile.role === 'admin' ||
+                          profile.role === 'superadmin' ||
+                          (activeSelectedPickup.status !== 'picked_up' &&
+                            activeSelectedPickup.status !== 'failed'))
+                          ? () => {
+                              setEditTarget(activeSelectedPickup);
+                              setSelectedPickup(null);
+                            }
+                          : undefined
+                      }
+                    />
+                  </Suspense>
+                </aside>
+              )}
             </div>
           </main>
         </div>
@@ -1459,9 +1668,10 @@ export default function App() {
       <OfflineIndicator />
       <SWUpdateToast />
 
-      {activeSelectedPickup && (
+      {!useDesktopSplitPanel && activeSelectedPickup && (
         <Suspense fallback={<ModalSkeleton />}>
           <PickupDetailModal
+            variant="modal"
             pickup={activeSelectedPickup}
             currentUser={profile}
             courierIdentityKeys={courierIdentityKeys}
@@ -1469,6 +1679,16 @@ export default function App() {
               (isFieldAgentRole(profile.role) || activeView === 'kurir') && !isCourierShiftStarted
             )}
             onClose={() => setSelectedPickup(null)}
+            onOptimisticStatus={applyOptimisticPickupStatus}
+            onRollbackStatus={rollbackOptimisticPickupStatus}
+            onReopen={
+              canReopenFailedPickups(profile.role)
+                ? (p) => {
+                    setReopenError('');
+                    setReopenTarget(p);
+                  }
+                : undefined
+            }
             onSuccess={(msg) => {
               showToast(msg);
               setSelectedPickup(null);
