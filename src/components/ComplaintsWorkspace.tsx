@@ -822,6 +822,7 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
         <UndeliveryImportTab
           currentUser={currentUser}
           itemsById={itemsById}
+          hasMoreItems={hasMoreItems}
           onNotify={onNotify}
         />
       )}

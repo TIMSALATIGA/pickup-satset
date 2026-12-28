@@ -29,12 +29,14 @@ import { UndeliveryDateFixCard } from './UndeliveryDateFixCard';
 interface UndeliveryImportTabProps {
   currentUser: UserProfile;
   itemsById: Map<string, UndeliveryItem>;
+  hasMoreItems?: boolean;
   onNotify: (msg: string) => void;
 }
 
 export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
   currentUser,
   itemsById,
+  hasMoreItems = false,
   onNotify,
 }) => {
   const todayIso = useMemo(() => getJakartaTodayIso(), []);
@@ -190,7 +192,11 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
       setUploadedFileName('');
       const msg = `Import selesai: ${res.added} baru${
         res.overwritten > 0 ? `, ${res.overwritten} diperbarui` : ''
-      } (${res.skipped} duplikat dilewati).`;
+      } (${res.skipped} duplikat dilewati)${
+        res.serverDuplicates > 0
+          ? ` • ${res.serverDuplicates} resi lama terdeteksi sudah ada di database`
+          : ''
+      }.`;
       onNotify(msg);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal menjalankan import massal.';
@@ -519,6 +525,12 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
             {parsedBulk.invalidRows > 0 && (
               <span className="text-rose-600">Tidak valid: {parsedBulk.invalidRows}</span>
             )}
+            {hasMoreItems && previewCounts.newCount > 0 && (
+              <span className="w-full text-[11px] font-normal text-slate-500">
+                Data lama di luar daftar yang sedang dimuat akan dicek otomatis ke database saat
+                tombol Simpan diklik.
+              </span>
+            )}
           </div>
         )}
 
@@ -561,7 +573,11 @@ export const UndeliveryImportTab: React.FC<UndeliveryImportTabProps> = ({
             <span>
               Berhasil menambah {bulkSummary.added} resi baru
               {bulkSummary.overwritten > 0 ? `, memperbarui ${bulkSummary.overwritten} resi` : ''}{' '}
-              ({bulkSummary.skipped} duplikat dilewati).
+              ({bulkSummary.skipped} duplikat dilewati)
+              {bulkSummary.serverDuplicates > 0
+                ? ` • ${bulkSummary.serverDuplicates} resi lama terdeteksi sudah ada di database`
+                : ''}
+              .
             </span>
           </div>
         )}

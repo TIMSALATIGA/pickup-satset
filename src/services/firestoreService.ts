@@ -3291,7 +3291,10 @@ export interface BulkImportSummary {
   added: number;
   overwritten: number;
   skipped: number;
+  serverDuplicates: number;
 }
+
+const UNDELIVERY_LOOKUP_CONCURRENCY = 10;
 
 export async function bulkImportUndeliveryItems(
   actor: UserProfile,
@@ -3299,19 +3302,64 @@ export async function bulkImportUndeliveryItems(
   existingItemsById: Map<string, UndeliveryItem>,
   options: { overwriteExisting?: boolean } = {}
 ): Promise<BulkImportSummary> {
-  const { effectiveRole } = await resolveFreshActorIdentity(actor);
+  const { effectiveRole, safeActorName } = await resolveFreshActorIdentity(actor, {
+    requireFresh: true,
+  });
   assertUndeliveryAccess(effectiveRole);
 
   const overwrite = Boolean(options.overwriteExisting);
-  const actorName = safeUndeliveryActorName(actor);
+  const rawActorName = safeActorName.trim();
+  const actorName = (
+    rawActorName.length >= 2 ? rawActorName : safeUndeliveryActorName(actor)
+  ).slice(0, UNDELIVERY_LIMITS.actorNameMax);
+
+  // Deduplicate incoming rows by docId defensively so a single batch never writes the same doc twice.
+  const uniqueRows: ParsedUndeliveryImportRow[] = [];
+  const seenDocIds = new Set<string>();
+  for (const row of parsedRows) {
+    if (seenDocIds.has(row.docId)) continue;
+    seenDocIds.add(row.docId);
+    uniqueRows.push(row);
+  }
+
+  // The UI listener is capped (limit(300)), so rows absent from existingItemsById may still
+  // exist in Firestore. Calling batch.set() on an existing doc triggers allow update and fails
+  // immutable-field checks (tglInputWeb, createdById, createdByName, createdAt).
+  const missingFromCache = uniqueRows.filter((row) => !existingItemsById.has(row.docId));
+  const serverExistingById = new Map<string, UndeliveryItem>();
+
+  for (let i = 0; i < missingFromCache.length; i += UNDELIVERY_LOOKUP_CONCURRENCY) {
+    const chunk = missingFromCache.slice(i, i + UNDELIVERY_LOOKUP_CONCURRENCY);
+    const results = await Promise.all(
+      chunk.map(async (row) => {
+        try {
+          const snap = await getDoc(doc(db, 'undelivery_items', row.docId));
+          return snap;
+        } catch (err) {
+          handleFirestoreError(err, OperationType.GET, `undelivery_items/${row.docId}`, {
+            stage: 'bulk_import_existence_check',
+          });
+        }
+      })
+    );
+    for (const snap of results) {
+      if (snap.exists()) {
+        serverExistingById.set(snap.id, mapUndeliveryItem(snap.id, snap.data()));
+      }
+    }
+  }
 
   const toCreate: ParsedUndeliveryImportRow[] = [];
   const toOverwrite: Array<{ row: ParsedUndeliveryImportRow; existing: UndeliveryItem }> = [];
   let skipped = 0;
+  let serverDuplicates = 0;
 
-  for (const row of parsedRows) {
-    const existing = existingItemsById.get(row.docId);
+  for (const row of uniqueRows) {
+    const cached = existingItemsById.get(row.docId);
+    const fromServer = cached ? undefined : serverExistingById.get(row.docId);
+    const existing = cached || fromServer;
     if (existing) {
+      if (fromServer) serverDuplicates++;
       if (overwrite) {
         toOverwrite.push({ row, existing });
       } else {
@@ -3331,7 +3379,9 @@ export async function bulkImportUndeliveryItems(
     ...toOverwrite.map(({ row, existing }) => ({ kind: 'overwrite' as const, row, existing })),
   ];
 
+  const totalBatches = Math.ceil(allOps.length / UNDELIVERY_BATCH_MAX_ITEMS);
   for (let i = 0; i < allOps.length; i += UNDELIVERY_BATCH_MAX_ITEMS) {
+    const batchNumber = Math.floor(i / UNDELIVERY_BATCH_MAX_ITEMS) + 1;
     const slice = allOps.slice(i, i + UNDELIVERY_BATCH_MAX_ITEMS);
     const batch = writeBatch(db);
 
@@ -3413,7 +3463,7 @@ export async function bulkImportUndeliveryItems(
         if (r.lastFollowUp) overwriteParts.push(`FU: ${r.lastFollowUp}`);
 
         batch.set(doc(db, 'undelivery_items', r.docId, 'logs', logId), {
-          awb: r.awb,
+          awb: ex.awb,
           statusMonitoring: r.statusMonitoring,
           lastUpdateSistem: r.lastUpdateSistem || ex.lastUpdateSistem || 'UNDEL',
           catatan: clampUndelivery(overwriteParts.join(' '), UNDELIVERY_LIMITS.logNoteMax),
@@ -3429,7 +3479,11 @@ export async function bulkImportUndeliveryItems(
     try {
       await batch.commit();
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'undelivery_items (bulk import)');
+      handleFirestoreError(err, OperationType.WRITE, 'undelivery_items (bulk import)', {
+        batch: `${batchNumber}/${totalBatches}`,
+        sampleDocIds: slice.map((s) => `${s.kind}:${s.row.docId}`),
+        effectiveRole,
+      });
     }
   }
 
@@ -3437,6 +3491,7 @@ export async function bulkImportUndeliveryItems(
     added: toCreate.length,
     overwritten: toOverwrite.length,
     skipped,
+    serverDuplicates,
   };
 }
 
